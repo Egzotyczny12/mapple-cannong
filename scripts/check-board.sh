@@ -34,6 +34,7 @@ _Static_assert(offsetof(struct cannong_fts8719_contact, x) == 2, "contact x ABI"
 _Static_assert(offsetof(struct cannong_fts8719_contact, y) == 4, "contact y ABI");
 _Static_assert(offsetof(struct cannong_fts8719_frame, contacts) == 2, "frame contacts ABI");
 _Static_assert(sizeof(struct cannong_fts8719_frame) == 82, "Rust frame ABI");
+_Static_assert(CANNONG_FTS8719_WIRE_BYTES == CANNONG_FTS8719_WIRE_REPORT_BYTES + 2, "wire CRC ABI");
 C
 rustc --edition 2021 --target aarch64-apple-ios -C panic=abort -C no-redzone=yes -O --crate-type lib --emit=obj -o "$out/mtu3.o" src/mtu3.rs
 llvm-nm "$out/mtu3.o" | grep ' T _cannong_mtu3_snapshot'
@@ -46,6 +47,7 @@ llvm-nm "$out/mtu3.o" | grep ' T _cannong_usb_ep0_next'
 llvm-nm "$out/mtu3.o" | grep ' T _cannong_usb_ep0_tx_complete'
 llvm-nm "$out/mtu3.o" | grep ' T _cannong_usb_ep0_dataend_complete'
 llvm-nm "$out/mtu3.o" | grep ' T _cannong_fts8719_parse'
+llvm-nm "$out/mtu3.o" | grep ' T _cannong_fts8719_decode_wire'
 if llvm-nm -u "$out/mtu3.o" | grep .; then
     echo 'Unexpected runtime dependencies' >&2
     exit 1

@@ -77,6 +77,18 @@ marker and form the remaining bytes of the 63-byte report passed to the pure
 decoder. Validate transport status and CRC before calling the decoder.
 Sources: [SPI transfer and CRC](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/input/touchscreen/fts8719/focaltech_spi.c#L43-L150), [FTS8719 report read](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/input/touchscreen/fts8719/focaltech_core.c#L619-L717), [IRQ mode](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/input/touchscreen/fts8719/focaltech_core.c#L759-L770), and [MT6853 SPI4 node](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/arch/arm64/boot/dts/mediatek/mt6853.dts#L5655-L5664).
 
+The live `ts_focal` GPIO specifiers point to pin 14 for IRQ and pin 15 for
+reset. The pinned MT6853 DT names the pin controller `mediatek,mt6853-pinctrl`,
+connects its EINT output to GIC SPI 212, and the pinctrl source sets the MT6853
+AP EINT count to 128. Its SPI4 pin functions in the SoC table are GPIO12=MI,
+GPIO13=MO, GPIO97=CLK and GPIO98=CSB, function 2. A generic MT6853 touch
+overlay selects those same four SPI4 pins, but that overlay describes a
+different panel/controller variant; treat these as the SoC mapping to verify,
+not evidence that the cannong LK handoff configured them. The connected recovery
+tree exposes an `apirq@1000b000` node but no `interrupts` property on that node;
+its live Linux interrupt registration reports EINT 14 for `fts_ts`.
+References: [MT6853 DT pinctrl/EINT node](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/arch/arm64/boot/dts/mediatek/mt6853.dts#L739-L779), [MT6853 EINT limits](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/pinctrl/mediatek/pinctrl-mt6853.c#L1207-L1212), and [SPI4 pin functions](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/pinctrl/mediatek/pinctrl-mtk-mt6853.h#L163-L180).
+
 Recovery I2C enumeration also exposes `aw87519_pa` at `6-0058` and
 `aw87359_pa` at `6-0059`. The pinned Linux [MT6853/MT6359 machine driver](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/sound/soc/mediatek/mt6853/mt6853-mt6359.c)
 uses those amp families. The [MT6853 device tree](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/arch/arm64/boot/dts/mediatek/mt6853.dts#L2901-L2916)

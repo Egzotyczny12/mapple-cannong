@@ -68,9 +68,9 @@ The XNU adapter uses ml_io_map_with_prot with VM_PROT_READ for three permanent d
 
 ## Touch report decoder
 
-The pure Rust FTS8719-family report decoder is compiled into the development kernel and exports `cannong_fts8719_parse` for a future SPI/input adapter. Its layout follows the pinned Xiaomi kernel reference: a 63-byte report, status nibble `0x9`, ten six-byte point slots, the `0xEF` firmware-recovery marker, and the 10-point limit. Coordinates, event phase, ID, pressure and area are decoded; no SPI transfer, IRQ handling, or input event delivery is implemented. The Xiaomi/FocalTech Linux GPL-2.0 driver is a protocol reference only; none of its code is copied or linked.
+The pure Rust FTS8719-family report decoder exports `cannong_fts8719_parse` for a prepared 63-byte FocalTech report buffer and `cannong_fts8719_decode_wire` for raw SPI response bytes. The wire entry point validates the 62-byte report plus the two-byte little-endian CRC-16/Kermit trailer, restores the driver's leading `0x01` software marker, and decodes the status nibble `0x9`, ten six-byte point slots, `0xEF` firmware-recovery marker, and 10-point limit. Coordinates, event phase, ID, pressure and area are decoded; no SPI transfer, IRQ handling, or input event delivery is implemented. The Xiaomi/FocalTech Linux GPL-2.0 driver is a protocol reference only; none of its code is copied or linked.
 
-The C header ABI is guarded by compile-time size and offset assertions, and the no-std Rust object build checks that the exported symbol has no Rust runtime dependency. The full XNU development build linked that symbol, but no phone boot or touch report was observed. Touch operation remains unverified.
+The C header ABI is guarded by compile-time size and offset assertions, and the no-std Rust object build checks that both exported symbols have no Rust runtime dependency. `make linux-build` completed after adding the wire decoder; the unstripped ARM64 Mach-O kernel contains both symbols in executable text. Its local SHA-256 is `5ba598ca81b4a8c92887a1e8612d2ef901c910c903068b6667e02ba9bea0054f`; the build's `cannongctl kernel-check` reports the kernel entry and startup symbols but explicitly gives no physical placement. No phone boot or touch report was observed. Touch operation remains unverified.
 
 Source: [pinned FocalTech read/parse path](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/input/touchscreen/fts8719/focaltech_core.c#L619-L717), [report layout constants](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/input/touchscreen/fts8719/focaltech_core.h#L73-L95).
 
@@ -93,6 +93,20 @@ report buffer. This port has not mapped SPI4, GPIO or EINT in XNU, sent an SPI
 transaction, reset the controller, or delivered a HID event. The first
 hardware integration must only read the already-running controller; firmware
 download or reset sequencing needs separate evidence and review.
+
+The pinned MT6853 DT routes the pin controller's EINT output to GIC SPI 212;
+MT6853 exposes 128 AP EINT lines. The current common XNU `MTKEINT` and `MTKGPIO`
+drivers are compiled only for MT6781 and match its `mediatek,mt6781-eint` and
+`mediatek,mt6781-gpio` nodes. Cannong's live tree instead exposes
+`mediatek,apirq` at `0x1000b000` and generic `mediatek,gpio`; the MT6853 DT
+uses `mediatek,mt6853-pinctrl` with both the GPIO and EINT interfaces. The
+existing controller code therefore cannot safely own this touch IRQ or pins.
+Add a separate MT6853 GPIO/EINT implementation or a reviewed extension before
+the FTS service requests EINT 14. The SoC pin table assigns SPI4 to GPIO12/13/97/98
+function 2, but the live cannong DT and LK handoff do not prove those muxes are
+set when XNU starts.
+
+Sources: [MT6853 controller nodes and interrupt route](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/arch/arm64/boot/dts/mediatek/mt6853.dts#L739-L779), [EINT line count](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/pinctrl/mediatek/pinctrl-mt6853.c#L1207-L1212), [SPI4 pin functions](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/pinctrl/mediatek/pinctrl-mtk-mt6853.h#L163-L180), and [MT6781-only XNU controller guards](https://github.com/open-mapple/xnu_kernel_mediatek_common/blob/9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c/iokit/Kernel/arm/MTKEINT.cpp#L1-L4).
 
 XNU service references at the pinned base revision:
 [MappleHIDTouch API](https://github.com/open-mapple/xnu_kernel_mediatek_common/blob/9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c/iokit/Kernel/arm/hid/MappleHIDTouch.h),
