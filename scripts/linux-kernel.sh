@@ -82,6 +82,7 @@ check)
     cd macos-obj/DEVELOPMENT_ARM64_MT6853
     # Match the caller and provider in objects produced by XNU's own make rules.
     for pair in osfmk/arm_init:osfmk/early_console:cannong_console_replay \
+                osfmk/model_dep:osfmk/early_console:cannong_console_replay \
                 pexpert/pe_serial:osfmk/early_console:cannong_scanout_valid \
                 osfmk/sleh:pexpert/pe_fiq:mapple_vtimer_intid; do
         IFS=: read -r caller provider symbol <<<"$pair"

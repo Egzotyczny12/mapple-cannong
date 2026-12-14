@@ -44,6 +44,7 @@ fn inspect(data: &[u8]) -> Result<(u64, u64, u64), &'static str> {
         "_arm_init",
         "_early_console_mark",
         "_cannong_console_replay",
+        "_cannong_panic_char",
         "_cannong_scanout_valid",
     ] {
         let sym = image

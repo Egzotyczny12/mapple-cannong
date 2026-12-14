@@ -86,3 +86,9 @@ cannongctl pram out/capture.pram | cannongctl panic --index out/ksym --kc out/ca
 The decoder accepts the packed v4 embedded_panic_header from osfmk/kern/debug.h (161 bytes in the MT6853 pe_init.o DWARF). It checks the full-region CRC from byte eight, rejects incoherent or malformed text and emits only the primary UTF-8 panic log. Keep captures and symbolized output private. An interrupted write may fail validation. This command cannot read phone memory or recover data after a reset.
 
 A synthetic host capture with an independently computed zlib CRC resolved the caller to _start in the Linux development build. Device capture and persistence remain unverified.
+
+### Panic stage replay build
+
+Patch 0004 adds a bounded replay of the boot CPU trace to the first panic backtrace, immediately after the debugger message. Nested backtraces skip it. The panic writer uses the existing no-flush formatter. An invalid trace length suppresses replay. This depends on the panic logger already running and cannot preserve a silent hang or survive a reset by itself.
+
+The earlier local hashes predate this change. The rebuilt Linux development kernel was 15734608 bytes (SHA-256 783c4c625a8fa17a27b46b04ccfff7e00d4b201949c68da17c6ae1d186035f90), and the unstripped copy was 19707448 bytes (7d760e8c35d706006118820dac7e8461a2aaeadca9637bd6b14973d20723956c). The object check confirms the reference from model_dep to early_console. The executable check requires the panic callback. These are build checks only.

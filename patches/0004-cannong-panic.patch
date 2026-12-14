@@ -1,0 +1,48 @@
+--- a/osfmk/arm/model_dep.c
++++ b/osfmk/arm/model_dep.c
+@@ -172,6 +172,16 @@
+ 
+ 
+ /* Global variables */
++#if defined(ARM64_BOARD_CONFIG_MT6853)
++#include <arm64/early_console.h>
++
++static void
++cannong_panic_char(char c)
++{
++	paniclog_append_noflush("%c", c);
++}
++#endif
++
+ static uint32_t       panic_bt_depth;
+ boolean_t             PanicInfoSaved = FALSE;
+ boolean_t             force_immediate_debug_halt = FALSE;
+@@ -419,6 +429,12 @@
+ 
+ 	/* Truncate panic string to 1200 bytes */
+ 	paniclog_append_noflush("Debugger message: %.1200s\n", message);
++#if defined(ARM64_BOARD_CONFIG_MT6853)
++	if (panic_bt_depth == 1) {
++		paniclog_append_noflush("Cannong startup stages:\n");
++		cannong_console_replay(cannong_panic_char);
++	}
++#endif
+ 	if (debug_enabled) {
+ 		paniclog_append_noflush("Device: %s\n",
+ 		    ('\0' != gTargetTypeBuffer[0]) ? gTargetTypeBuffer : "Not set yet");
+--- a/osfmk/arm64/early_console.c
++++ b/osfmk/arm64/early_console.c
+@@ -177,7 +177,12 @@
+ void
+ cannong_console_replay(void (*emit)(char))
+ {
+-	for (unsigned int i = 1; i < cannong_trace.used; i++) {
++	/* A panic can interrupt a writer or follow memory corruption. */
++	unsigned int used = cannong_trace.used;
++	if (used > sizeof(cannong_trace.text)) {
++		return;
++	}
++	for (unsigned int i = 1; i < used; i++) {
+ 		emit(cannong_trace.text[i]);
+ 	}
+ }
