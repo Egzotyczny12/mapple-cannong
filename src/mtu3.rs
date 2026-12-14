@@ -29,18 +29,60 @@ pub extern "C" fn cannong_mtu3_snapshot(reader: Option<Read>) -> i32 {
 const PAGE: usize = 0x4000;
 const USB_PA: u64 = 0x11200000;
 
-/// Sample an already owned device mapping. -6 means invalid mapping geometry.
+const INFRA_PAGE: u64 = 0x10000000;
+const PLL_PAGE: u64 = 0x1000c000;
+
+#[repr(C)]
+pub struct Mapping {
+    page: *const u8,
+    physical: u64,
+    length: usize,
+}
+
+impl Mapping {
+    fn matches(&self, expected: u64) -> bool {
+        self.physical == expected
+            && self.length == PAGE
+            && !self.page.is_null()
+            && self.page.addr() & (PAGE - 1) == 0
+    }
+}
+
+/// Read the three MT6853 device mappings in order. -6 means bad geometry,
+/// -8 gated USB/XHCI, -9 gated DMA, -10 PLL off or isolated.
 ///
 /// # Safety
-/// Caller must supply the live, uncached device mapping for this physical page,
-/// keep clocks and PHY enabled, and hold exclusive peripheral ownership throughout.
-/// The physical argument is a consistency check, not proof of that ownership.
+/// Caller must own distinct live, uncached mappings with stable power and PHY
+/// throughout. Gate checks cannot establish access rights or enable clocks.
 #[no_mangle]
-pub unsafe extern "C" fn cannong_mtu3_mapped(page: *const u8, physical: u64, length: usize) -> i32 {
-    if physical != USB_PA || length != PAGE || page.is_null() || page.addr() & (PAGE - 1) != 0 {
+pub unsafe extern "C" fn cannong_mtu3_mapped(infra: Mapping, pll: Mapping, usb: Mapping) -> i32 {
+    if !infra.matches(INFRA_PAGE)
+        || !pll.matches(PLL_PAGE)
+        || !usb.matches(USB_PA)
+        || infra.page == pll.page
+        || infra.page == usb.page
+        || pll.page == usb.page
+    {
         return -6;
     }
-    let result = sample(|bank, offset| {
+    let status = unsafe { check_clocked(infra.page, pll.page, usb.page) };
+    LAST.store(status, Ordering::Relaxed);
+    status
+}
+
+unsafe fn check_clocked(infra: *const u8, pll: *const u8, page: *const u8) -> i32 {
+    // INFRACFG_AO starts 0x1000 into its XNU page. Gate status is active-low.
+    if unsafe { infra.add(0x10ac).cast::<u32>().read_volatile() } & ((1 << 31) | 2) != 0 {
+        return -8;
+    }
+    if unsafe { infra.add(0x10d8).cast::<u32>().read_volatile() } & (1 << 31) != 0 {
+        return -9;
+    }
+    // USBPLL power on, isolation clear, enable set. This does not prove lock.
+    if unsafe { pll.add(0x3cc).cast::<u32>().read_volatile() } & 7 != 5 {
+        return -10;
+    }
+    sample(|bank, offset| {
         let index = match (bank, offset) {
             (IPPC, 0x08 | 0x10 | 0x14 | 0x18 | 0x50) => 0x3e00 + offset,
             (MAC, 0x800) => 0x1800,
@@ -48,9 +90,7 @@ pub unsafe extern "C" fn cannong_mtu3_mapped(page: *const u8, physical: u64, len
         };
         // Whitelisted offsets are word aligned and inside the single page.
         Some(unsafe { page.add(index as usize).cast::<u32>().read_volatile() })
-    });
-    LAST.store(result, Ordering::Relaxed);
-    result
+    })
 }
 
 fn sample(mut read: impl FnMut(u32, u32) -> Option<u32>) -> i32 {
@@ -142,13 +182,50 @@ fn panic_status_is_cached() {
     regs.0[0x3e18 / 4] = 512;
     regs.0[0x1800 / 4] = 0x103;
     let original = regs.0;
-    let page = regs.0.as_ptr().cast::<u8>();
+    let mut infra = Mock([0; PAGE / 4]);
+    let mut pll = Mock([0; PAGE / 4]);
+    let map = |m: &Mock, physical| Mapping {
+        page: m.0.as_ptr().cast(),
+        physical,
+        length: PAGE,
+    };
+    let read = |i: &Mock, p: &Mock| unsafe {
+        cannong_mtu3_mapped(map(i, INFRA_PAGE), map(p, PLL_PAGE), map(&regs, USB_PA))
+    };
     unsafe {
-        assert_eq!(cannong_mtu3_mapped(page, USB_PA + 4, PAGE), -6);
-        assert_eq!(cannong_mtu3_mapped(page, USB_PA, PAGE - 1), -6);
-        assert_eq!(cannong_mtu3_mapped(page.add(4), USB_PA, PAGE), -6);
-        assert_eq!(cannong_mtu3_mapped(page, USB_PA, PAGE), 3);
+        let run = |u| cannong_mtu3_mapped(map(&infra, INFRA_PAGE), map(&pll, PLL_PAGE), u);
+        assert_eq!(run(map(&regs, USB_PA + 4)), -6);
+        assert_eq!(run(map(&infra, USB_PA)), -6);
+        assert_eq!(
+            run(Mapping {
+                length: PAGE - 1,
+                ..map(&regs, USB_PA)
+            }),
+            -6
+        );
+        assert_eq!(
+            run(Mapping {
+                page: regs.0.as_ptr().add(1).cast(),
+                ..map(&regs, USB_PA)
+            }),
+            -6
+        );
     }
+    for mask in [2, 1 << 31] {
+        infra.0[0x10ac / 4] = mask;
+        assert_eq!(read(&infra, &pll), -8);
+    }
+    infra.0[0x10ac / 4] = 0;
+    infra.0[0x10d8 / 4] = 1 << 31;
+    assert_eq!(read(&infra, &pll), -9);
+    infra.0[0x10d8 / 4] = 0;
+    for bits in [0, 1, 4, 7] {
+        pll.0[0x3cc / 4] = bits;
+        assert_eq!(read(&infra, &pll), -10);
+        assert_eq!(cannong_mtu3_last(), -10);
+    }
+    pll.0[0x3cc / 4] = 5;
+    assert_eq!(read(&infra, &pll), 3);
     assert_eq!(cannong_mtu3_last(), 3);
     assert_eq!(original, regs.0);
 }
