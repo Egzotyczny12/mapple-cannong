@@ -1,0 +1,36 @@
+--- a/makedefs/MakeInc.kernel
++++ b/makedefs/MakeInc.kernel
+@@ -142,6 +142,10 @@
+ 	$(_v)$(CAT) $(filter %.libfilelist,$+) < /dev/null > link.filelist
+ 	$(_v)$(LIBTOOL) -static -csD -filelist link.filelist -o $@
+ 	$(_v)$(LN) $(call function_convert_build_config_to_objdir,$(CURRENT_BUILD_CONFIG))/lib$(KERNEL_FILE_NAME).a $(OBJROOT)/lib$(KERNEL_FILE_NAME).a
++endif
++
++ifeq ($(CURRENT_MACHINE_CONFIG),MT6853)
++$(TARGET)/$(KERNEL_FILE_NAME).unstripped: $(SRCROOT)/cannong_mtu3.o
+ endif
+ 
+ $(TARGET)/$(KERNEL_FILE_NAME).unstripped: $(addprefix $(TARGET)/,$(foreach component,$(COMPONENT_LIST),$(component)/$(CURRENT_KERNEL_CONFIG)/$(component).filelist)) lastkerneldataconst.o lastkernelconstructor.o nonlto.o $(SRCROOT)/config/version.c $(SRCROOT)/config/MasterVersion $(LDFILES_KERNEL_ONLY) .LDFLAGS $(filter %/MakeInc.kernel,$(MAKEFILE_LIST))
+--- a/osfmk/arm/model_dep.c
++++ b/osfmk/arm/model_dep.c
+@@ -174,6 +174,7 @@
+ /* Global variables */
+ #if defined(ARM64_BOARD_CONFIG_MT6853)
+ #include <arm64/early_console.h>
++extern int cannong_mtu3_last(void);
+ 
+ static void
+ cannong_panic_char(char c)
+@@ -433,6 +434,12 @@
+ 	if (panic_bt_depth == 1) {
+ 		paniclog_append_noflush("Cannong startup stages:\n");
+ 		cannong_console_replay(cannong_panic_char);
++		int usb_status = cannong_mtu3_last();
++		if (usb_status == -5) {
++			paniclog_append_noflush("MTU3: not sampled\n");
++		} else {
++			paniclog_append_noflush("MTU3 last sample: %d\n", usb_status);
++		}
+ 	}
+ #endif
+ 	if (debug_enabled) {

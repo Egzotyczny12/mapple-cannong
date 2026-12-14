@@ -43,6 +43,7 @@ jobs:
           test -d "$KDKROOT"
       - name: Build and verify plain ARM64 development kernel
         run: |
+          rustup target add aarch64-apple-darwin
           make kernel
           file out/cannong-kernel
           shasum -a 256 out/cannong-kernel

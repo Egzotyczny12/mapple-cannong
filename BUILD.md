@@ -92,3 +92,11 @@ A synthetic host capture with an independently computed zlib CRC resolved the ca
 Patch 0004 adds a bounded replay of the boot CPU trace to the first panic backtrace, immediately after the debugger message. Nested backtraces skip it. The panic writer uses the existing no-flush formatter. An invalid trace length suppresses replay. This depends on the panic logger already running and cannot preserve a silent hang or survive a reset by itself.
 
 The earlier local hashes predate this change. The rebuilt Linux development kernel was 15734608 bytes (SHA-256 783c4c625a8fa17a27b46b04ccfff7e00d4b201949c68da17c6ae1d186035f90), and the unstripped copy was 19707448 bytes (7d760e8c35d706006118820dac7e8461a2aaeadca9637bd6b14973d20723956c). The object check confirms the reference from model_dep to early_console. The executable check requires the panic callback. These are build checks only.
+
+### MTU3 diagnostic linkage
+
+Patch 0005 and scripts/mtu3-object.sh require the aarch64-apple-darwin Rust target for both kernel build hosts. Install it with `rustup target add aarch64-apple-darwin`. The no_std diagnostic uses the same macOS 13.5 profile as XNU. The build rejects undefined Rust object dependencies. The executable checker requires both the sampler and its cached status accessor.
+
+Only a future driver with a verified powered mapping should supply the reader. No hardware sampling occurs today. The first panic reports "MTU3: not sampled" until a reader supplies a sample. The panic path performs an atomic load without controller access. A sampled result is the last speed field or a negative diagnostic as described in src/mtu3.rs. This does not implement a USB gadget or UDP transport.
+
+The Linux build with patch 0005 produced SHA-256 7eb9ef90421ae23d1d85d782701b6187c6340cc8de94b5a72712c4f95fabd7a2 for the development kernel and e2053b4fa3e6ba264df6a0c1d15ab4f9ecf8c6aa221c0e7c01ac73330de19a45 for the unstripped copy. Earlier hashes above refer to prior revisions.

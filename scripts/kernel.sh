@@ -18,6 +18,7 @@ for patch in "$root"/patches/*.patch; do git -C "$k" apply --whitespace=error "$
 cp "$k/config/MASTER.arm64.mt6781" "$k/config/MASTER.arm64.mt6853"
 # mka enumerates tracked files in both layers. The common patch supplies
 # the whole target so there are no SoC overlay files to copy yet.
+if [ "${1:-check}" = kernel ]; then "$root/scripts/mtu3-object.sh" "$k/cannong_mtu3.o"; fi
 git -C "$k" add -f .
 git init -q "$soc"
 echo 'MT6853 changes currently live in the patched common kernel.' > "$soc/README"

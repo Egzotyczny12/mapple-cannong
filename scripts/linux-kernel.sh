@@ -108,6 +108,7 @@ headers)
     bash scripts/build-firehose-linux.sh
     ;;
 build)
+    "$root/scripts/mtu3-object.sh" "$work/xnu/cannong_mtu3.o"
     mkdir -p "$work/hostbin"
     command -v gawk >/dev/null || { echo "GNU awk required to generate init_sysent.c" >&2; exit 1; }
     ln -sf "$(command -v gawk)" "$work/hostbin/awk"
