@@ -125,6 +125,21 @@ The 2026-12-14 `make linux-build` compiled and linked both `MappleGIC` and
 This verifies compilation and linkage only; it does not exercise either gate
 or prove that the provider, mappings, or parent interrupt work.
 
+Patch `0011-mt6853-gpio-probe.patch` adds a one-shot, read-only pin-state
+probe for GPIO 12/13/97/98 (SPI4) and 14/15 (FTS IRQ/reset). It returns before
+mapping unless `mp_gpio=1` and the provider has a four-byte
+`cannong-gpio-read-owned=1` property. It accepts only memory index 0 at
+`0x10005000` with at least 0x1000 bytes, then reads mode registers `0x310` and
+`0x3c0`, direction `0x000`, and input `0x200`. It logs the decoded states and
+performs no writes. No loader supplies the grant, so no pin state has been
+read by XNU. The register tables are based on the GPL-2.0 Linux pinctrl source
+as hardware reference only; no Linux code is copied or linked.
+
+The 2026-12-14 `make linux-build` compiled and linked
+`CannongGPIOProbe::start` with the GIC and EINT services. SHA-256 of the
+unstripped ARM64 kernel: `14701b2c86df1962456514cd72401b6b7b6662866222af2ff45d31e2e05005e9`.
+This verifies compilation and linkage only; the probe has not read hardware.
+
 The live recovery tree exposes `mediatek,apirq` at `0x1000b000` and generic
 `mediatek,gpio`; the pinned MT6853 DT uses `mediatek,mt6853-pinctrl` for both
 GPIO and EINT interfaces. The SoC pin table assigns SPI4 to GPIO12/13/97/98
@@ -137,6 +152,10 @@ Sources: [MT6853 GIC node and distributor range](https://github.com/xiaomi-mt685
 The register offsets and write semantics were checked against Linux's
 [MTK EINT driver](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/pinctrl/mediatek/mtk-eint.c)
 (GPL-2.0 hardware reference only; no Linux code is copied or linked).
+The GPIO mode, direction and input offsets and SPI4 pin functions were
+checked against the [MT6853 pinctrl register tables](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/pinctrl/mediatek/pinctrl-mt6853.c#L21-L74)
+and [pin descriptions for GPIO12-15](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/pinctrl/mediatek/pinctrl-mtk-mt6853.h#L158-L190)
+and [GPIO97/98](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/pinctrl/mediatek/pinctrl-mtk-mt6853.h#L1055-L1068).
 
 XNU service references at the pinned base revision:
 [MappleHIDTouch API](https://github.com/open-mapple/xnu_kernel_mediatek_common/blob/9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c/iokit/Kernel/arm/hid/MappleHIDTouch.h),

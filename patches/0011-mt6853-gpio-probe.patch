@@ -1,0 +1,124 @@
+--- a/iokit/KernelConfigTables.cpp
++++ b/iokit/KernelConfigTables.cpp
+@@ -45,6 +45,11 @@
+     "     'IOProviderClass' = IOPlatformDevice;"
+     "     'IONameMatch'     = 'mediatek,mt6853-pinctrl';"
+     "   },"
++    "   {"
++    "     'IOClass'         = CannongGPIOProbe;"
++    "     'IOProviderClass' = IOPlatformDevice;"
++    "     'IONameMatch'     = 'mediatek,gpio';"
++    "   },"
+ #endif
+ #if defined(ARM64_BOARD_CONFIG_MT6781)
+     "   {"
+--- a/iokit/conf/files.arm64
++++ b/iokit/conf/files.arm64
+@@ -17,6 +17,7 @@
+ iokit/Kernel/arm/MappleGIC.cpp                                    optional iokitcpp
+ iokit/Kernel/arm/MappleSurface.cpp                                optional iokitcpp
+ iokit/Kernel/arm/MTKEINT.cpp                                      optional iokitcpp
++iokit/Kernel/arm/CannongGPIOProbe.cpp                             optional iokitcpp
+ iokit/Kernel/arm/hid/MappleHID.cpp                                optional iokitcpp
+ iokit/Kernel/arm/hid/IOHIDEvent.cpp                              optional iokitcpp
+ iokit/Kernel/arm/hid/IOHIDEventServiceQueue.cpp                  optional iokitcpp
+diff --git a/iokit/Kernel/arm/CannongGPIOProbe.cpp b/iokit/Kernel/arm/CannongGPIOProbe.cpp
+new file mode 100644
+index 0000000..e43a030
+--- /dev/null
++++ b/iokit/Kernel/arm/CannongGPIOProbe.cpp
+@@ -0,0 +1,94 @@
++/*
++ * Cannong read-only MT6853 pin-state probe.
++ *
++ * A pinctrl/GPIO snapshot is useful before the FTS SPI driver exists, but
++ * mapping a live peripheral still requires an explicit loader ownership
++ * grant. This one-shot service only reads GPIO mode, direction and input
++ * state for SPI4 pins 12/13/97/98 and FTS pins 14/15. It never writes.
++ *
++ * Register fields follow the MT6853 pinctrl register tables in the Linux
++ * driver (GPL-2.0 hardware reference only; no Linux code is copied or linked).
++ */
++#include <pexpert/arm64/board_config.h>
++
++#if defined(MT6853)
++#include <IOKit/IOLib.h>
++#include <IOKit/IOService.h>
++#include <IOKit/IOMemoryDescriptor.h>
++#include <pexpert/pexpert.h>
++
++#define GPIO_DIR                0x000
++#define GPIO_DIN                0x200
++#define GPIO_MODE_8_15          0x310
++#define GPIO_MODE_96_103        0x3c0
++#define GPIO_PHYS               0x10005000
++#define GPIO_MAP_SIZE           0x1000
++
++class CannongGPIOProbe : public IOService {
++	OSDeclareDefaultStructors(CannongGPIOProbe);
++
++public:
++	virtual bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
++};
++
++OSDefineMetaClassAndStructors(CannongGPIOProbe, IOService);
++
++bool
++CannongGPIOProbe::start(IOService *provider)
++{
++	/* This is read-only, but still requires a powered, exclusively owned map. */
++	uint32_t enabled = 0;
++	OSData *owned = OSDynamicCast(OSData, provider->getProperty("cannong-gpio-read-owned"));
++	if (!PE_parse_boot_argn("mp_gpio", &enabled, sizeof(enabled)) || enabled != 1 ||
++	    owned == NULL || owned->getLength() < sizeof(uint32_t) ||
++	    owned->getBytesNoCopy() == NULL ||
++	    *(const uint32_t *)owned->getBytesNoCopy() != 1) {
++		IOLog("GPIO: MT6853 read-only probe left untouched (ownership gate closed)\n");
++		return false;
++	}
++	if (!IOService::start(provider)) {
++		return false;
++	}
++
++	IOMemoryMap *map = provider->mapDeviceMemoryWithIndex(0);
++	if (map == NULL) {
++		IOLog("GPIO: cannot map MT6853 GPIO registers\n");
++		return false;
++	}
++	if (map->getPhysicalAddress() != (IOPhysicalAddress)GPIO_PHYS ||
++	    map->getLength() < GPIO_MAP_SIZE) {
++		IOLog("GPIO: refusing unexpected MT6853 map pa=%llx len=%llx\n",
++		    (unsigned long long)map->getPhysicalAddress(),
++		    (unsigned long long)map->getLength());
++		map->release();
++		return false;
++	}
++
++	IOVirtualAddress address = map->getVirtualAddress();
++	if (address == 0) {
++		IOLog("GPIO: MT6853 register map has no virtual address\n");
++		map->release();
++		return false;
++	}
++	vm_offset_t regs = (vm_offset_t)address;
++	uint32_t mode8 = *(volatile uint32_t *)(regs + GPIO_MODE_8_15);
++	uint32_t mode96 = *(volatile uint32_t *)(regs + GPIO_MODE_96_103);
++	uint32_t dir0 = *(volatile uint32_t *)(regs + GPIO_DIR);
++	uint32_t din0 = *(volatile uint32_t *)(regs + GPIO_DIN);
++	map->release();
++
++	uint32_t mode12 = (mode8 >> 16) & 0xf;
++	uint32_t mode13 = (mode8 >> 20) & 0xf;
++	uint32_t mode14 = (mode8 >> 24) & 0xf;
++	uint32_t mode15 = (mode8 >> 28) & 0xf;
++	uint32_t mode97 = (mode96 >> 4) & 0xf;
++	uint32_t mode98 = (mode96 >> 8) & 0xf;
++	IOLog("GPIO: MT6853 read-only snapshot SPI4 mode 12/13/97/98=%u/%u/%u/%u; "
++	    "FTS pin14 mode=%u dir=%u level=%u, pin15 mode=%u dir=%u level=%u (no writes)\n",
++	    mode12, mode13, mode97, mode98,
++	    mode14, (dir0 >> 14) & 1, (din0 >> 14) & 1,
++	    mode15, (dir0 >> 15) & 1, (din0 >> 15) & 1);
++	registerService();
++	return true;
++}
++#endif /* MT6853 */
