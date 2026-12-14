@@ -24,3 +24,9 @@ cargo run -- --dry-run phone image-check
 The hosted mode is for OneiOS reference sessions. It does not install OneiOS. Use matching kernel symbols for each capture. Never publish raw logs or vendor files.
 
 Native panic fetch examines the decoded slots and selects the highest boot number marked PANIC. Hosted fetch sends the current xnuhost log to the symbolizer. A rotated session requires an archived capture. The temporary capture is removed when the command exits.
+
+## MT6853 platform checks
+
+Run `rustup target add aarch64-apple-ios`, then `scripts/check-board.sh /path/to/xnu_kernel_mediatek_common` with Clang, LLVM tools, Git and patch installed. Use the common kernel revision in [REFS.md](REFS.md). The script works in a temporary directory. It applies the patch to an archive and compiles board-header probes and the Rust USB diagnostic. It does not compile the whole XNU kernel.
+
+Run `cargo test --locked` for host checks. Run `cargo run --locked -- memory /path/to/evidence.json` against the local recovery observation described in [the platform notes](PLATFORM.md). A recognized snapshot returns 2 because it cannot establish a safe load window.

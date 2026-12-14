@@ -1,0 +1,176 @@
+diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
+index 128923e..26d9330 100644
+--- a/osfmk/arm64/sleh.c
++++ b/osfmk/arm64/sleh.c
+@@ -1856,7 +1856,7 @@ sleh_irq(arm_saved_state_t *state)
+ #endif
+ 
+ 
+-#if defined(MT6781)
++#if defined(MT6781) || defined(MT6853)
+ 	/*
+ 	 * Open Mapple: TrustZone owns GIC Group 0, so the timer and IPIs that other
+ 	 * ARM64 targets take as FIQs arrive here as Group 1 IRQs.
+@@ -1903,7 +1903,7 @@ sleh_irq(arm_saved_state_t *state)
+ 	    cdp->interrupt_nub,
+ 	    cdp->interrupt_source);
+ #endif
+-#endif /* MT6781 */
++#endif /* MT6781 or MT6853 */
+ 
+ 	entropy_collect();
+ 
+diff --git a/pexpert/arm/pe_fiq.c b/pexpert/arm/pe_fiq.c
+index 7e73b07..b6dd664 100644
+--- a/pexpert/arm/pe_fiq.c
++++ b/pexpert/arm/pe_fiq.c
+@@ -17,7 +17,7 @@
+ #define GICR_WAKE_TIMEOUT_NS (1000000000ULL) // timeout for redistributor wakeup (default 1s)
+ MACHINE_TIMEOUT(gicr_wake_timeout_ns, "gicr-wake-timeout", GICR_WAKE_TIMEOUT_NS, MACHINE_TIMEOUT_UNIT_NSEC, NULL);
+ 
+-#if defined(MT6781)
++#if defined(MT6781) || defined(MT6853)
+ /* Phone default; QEMU virt wires the architected virtual timer to INTID 27. */
+ SECURITY_READ_ONLY_LATE(uint32_t) mapple_vtimer_intid = MAPPLE_VTIMER_INTID;
+ #endif
+@@ -102,7 +102,7 @@ pe_init_fiq()
+ 			panic("%s: incorrect reg property size in GIC DT node; expecting 32 bytes but got %u bytes", __func__, prop_size);
+ 		}
+ 
+-#if defined(MT6781)
++#if defined(MT6781) || defined(MT6853)
+ 		/* Read only on the boot CPU, before the GIC and RO-late lockdown. */
+ 		void const *timer_prop;
+ 		unsigned int timer_size;
+@@ -114,6 +114,11 @@ pe_init_fiq()
+ 			if (intid < 16 || intid >= 32) {
+ 				panic("%s: virtual timer INTID %u is not a PPI", __func__, intid);
+ 			}
++#if defined(MT6853)
++			if (intid != MAPPLE_VTIMER_INTID) {
++				panic("cannong: inconsistent virtual timer INTID %u", intid);
++			}
++#endif
+ 			mapple_vtimer_intid = intid;
+ 		}
+ 		kprintf("GIC: virtual timer INTID %u\n", mapple_vtimer_intid);
+@@ -164,7 +169,7 @@ pe_init_fiq()
+ 		}
+ 	}
+ 
+-#if defined(MT6781)
++#if defined(MT6781) || defined(MT6853)
+ 	/*
+ 	 * Real hardware with two security states: Group 0 is TrustZone's and
+ 	 * non-secure writes to it are ignored. Everything we own is Group 1 NS
+@@ -182,7 +187,7 @@ pe_init_fiq()
+ 
+ 	// Enable PPI 27
+ 	gicr_write32(GICR_ISENABLER0, (1 << 27));
+-#endif /* MT6781 */
++#endif /* MT6781 or MT6853 */
+ 
+ 	// Enable system register access
+ 	uint64_t icc_sre = __builtin_arm_rsr64("ICC_SRE_EL1");
+@@ -190,12 +195,12 @@ pe_init_fiq()
+ 	__builtin_arm_wsr64("ICC_SRE_EL1", icc_sre);
+ 	__builtin_arm_isb(ISB_SY);
+ 
+-#if defined(MT6781)
++#if defined(MT6781) || defined(MT6853)
+ 	__builtin_arm_wsr64("ICC_BPR1_EL1", 0);
+ #else
+ 	// Set priority masks and binary point for group 0
+ 	__builtin_arm_wsr64("ICC_BPR0_EL1", 0);
+-#endif /* MT6781 */
++#endif /* MT6781 or MT6853 */
+ 	__builtin_arm_wsr64("ICC_PMR_EL1", 0xFF);
+ 
+ 	// Set EOI mode of this processor
+@@ -203,7 +208,7 @@ pe_init_fiq()
+ 	icc_ctlr &= ~ICC_CTLR_EOIMODE;
+ 	__builtin_arm_wsr64("ICC_CTLR_EL1", icc_ctlr);
+ 
+-#if defined(MT6781)
++#if defined(MT6781) || defined(MT6853)
+ 	// ABL leaves only ARE_NS set; Linux writes ARE_NS | EnableGrp1A | EnableGrp1
+ 	uint32_t gicd_ctlr = gicd_read32(GICD_CTLR);
+ 	gicd_ctlr |= GICD_CTLR_ARE_NS | GICD_CTLR_ENABLEGRP1A | GICD_CTLR_ENABLEGRP1;
+@@ -220,7 +225,7 @@ pe_init_fiq()
+ 	gicd_write32(GICD_CTLR, gicd_ctlr);
+ 	__builtin_arm_wsr64("ICC_IGRPEN0_EL1", 1);
+ 	__builtin_arm_isb(ISB_SY);
+-#endif /* MT6781 */
++#endif /* MT6781 or MT6853 */
+ }
+ #else
+ void
+diff --git a/pexpert/pexpert/arm/protos.h b/pexpert/pexpert/arm/protos.h
+index 2c98699..7720231 100644
+--- a/pexpert/pexpert/arm/protos.h
++++ b/pexpert/pexpert/arm/protos.h
+@@ -36,7 +36,7 @@ void uart_putc_options(char, bool);
+ int uart_getc(void);
+ 
+ void pe_init_fiq(void);
+-#if defined(ARM64_BOARD_CONFIG_MT6781)
++#if defined(ARM64_BOARD_CONFIG_MT6781) || defined(ARM64_BOARD_CONFIG_MT6853)
+ extern uint32_t mapple_vtimer_intid;
+ #endif
+ 
+diff --git a/pexpert/pexpert/arm64/MT6781.h b/pexpert/pexpert/arm64/MT6781.h
+index 9e11277..a8f8710 100644
+--- a/pexpert/pexpert/arm64/MT6781.h
++++ b/pexpert/pexpert/arm64/MT6781.h
+@@ -15,7 +15,11 @@
+ #define NO_MONITOR                1
+ #define NO_ECORE                  1
+ 
++#ifdef ARM64_BOARD_CONFIG_MT6853
++#define MT6853                     1
++#else
+ #define MT6781                     1
++#endif
+ 
+ /*
+  * All eight cores (six A55 + two A76) as one homogeneous SMP cluster:
+@@ -42,12 +46,17 @@
+ #define PLATFORM_PANIC_LOG_DISABLED
+ #endif /* ! ASSEMBLER */
+ 
++#ifdef ARM64_BOARD_CONFIG_MT6853
++/* Cannong recovery timer PPI 11, counted from INTID 16. */
++#define MAPPLE_VTIMER_INTID        27
++#else
+ /*
+  * Qualcomm numbers the architected timer PPIs 1/2/3/0 (secure phys, phys,
+  * virt, hyp) instead of the usual 13/14/11/10: the virtual timer XNU uses
+  * (CNTV) is INTID 16 + 3 = 19.
+  */
+ #define MAPPLE_VTIMER_INTID        19
++#endif
+ #define MAPPLE_IPI_SGI             1       // SGI used for cross-CPU signals
+ 
+ #define GIC_SPURIOUS_IRQ          1023    // IRQ no. for GIC spurious interrupt
+diff --git a/pexpert/pexpert/arm64/board_config.h b/pexpert/pexpert/arm64/board_config.h
+index d8e823a..e9a45f7 100644
+--- a/pexpert/pexpert/arm64/board_config.h
++++ b/pexpert/pexpert/arm64/board_config.h
+@@ -97,7 +97,7 @@
+ #define CORE_NCTRS                     8 /* Placeholder; KPC is not enabled for this target */
+ #endif  /* ARM64_BOARD_CONFIG_BCM2837 */
+ 
+-#ifdef ARM64_BOARD_CONFIG_MT6781
++#if defined(ARM64_BOARD_CONFIG_MT6781) || defined(ARM64_BOARD_CONFIG_MT6853)
+ #include <pexpert/arm64/MT6781.h>
+ 
+ #define MAX_L2_CLINE                   6
+@@ -106,7 +106,7 @@
+ 
+ #define CORE_NCTRS                     8 /* Placeholder; KPC is not enabled for this target */
+ 
+-#endif  /* ARM64_BOARD_CONFIG_MT6781 */
++#endif  /* MT6781 or MT6853 */
+ 
+ #ifdef ARM64_BOARD_CONFIG_VMAPPLE
+ #include <pexpert/arm64/VMAPPLE.h>

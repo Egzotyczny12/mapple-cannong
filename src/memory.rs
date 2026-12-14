@@ -1,0 +1,107 @@
+//! Audit a local recovery observation. This is never an LK allocation map.
+use serde_json::Value;
+use std::{path::Path, process::ExitCode};
+type Range = (u64, u64);
+const DRAM: Range = (0x40000000, 0x140000000);
+fn range(v: &Value) -> Result<Range, &'static str> {
+    let lo = v["base"].as_u64().ok_or("missing base")?;
+    let hi = lo
+        .checked_add(v["size"].as_u64().ok_or("missing size")?)
+        .ok_or("overflow")?;
+    if lo < DRAM.0 || lo >= hi || hi > DRAM.1 {
+        return Err("invalid DRAM range");
+    }
+    Ok((lo, hi))
+}
+fn union(mut spans: Vec<Range>) -> Vec<Range> {
+    spans.sort_unstable();
+    let mut result: Vec<Range> = Vec::new();
+    for (lo, hi) in spans {
+        if let Some(last) = result.last_mut() {
+            if lo <= last.1 {
+                last.1 = last.1.max(hi);
+                continue;
+            }
+        }
+        result.push((lo, hi));
+    }
+    result
+}
+fn audit(doc: &Value) -> Result<(), &'static str> {
+    let h = &doc["hardware"];
+    if doc["schema_version"] != 1
+        || h["model"] != "MT6853T"
+        || h["psci_method"] != "smc"
+        || h["timer_interrupts"] != serde_json::json!([1, 13, 4, 1, 14, 4, 1, 11, 4, 1, 10, 4])
+        || h["memory"].as_array().map(Vec::len) != Some(1)
+        || range(&h["memory"][0])? != DRAM
+    {
+        return Err("unexpected board, timer, PSCI or DRAM");
+    }
+    let blocks = h["recovery_mblocks"].as_object().ok_or("missing mblocks")?;
+    let fixed = h["fixed_reservations"]
+        .as_array()
+        .ok_or("missing fixed reservations")?;
+    let gaps = doc["unexplained_iomem_gaps"]
+        .as_array()
+        .ok_or("missing gaps")?;
+    let dynamic = h["dynamic_reservations"]
+        .as_array()
+        .ok_or("missing dynamic requests")?;
+    if (blocks.len(), fixed.len(), gaps.len(), dynamic.len()) != (31, 21, 7, 11)
+        || h["header_reservations"] != serde_json::json!([])
+    {
+        return Err("incomplete or different recovery snapshot");
+    }
+    let mut spans = blocks.values().map(range).collect::<Result<Vec<_>, _>>()?;
+    for v in fixed {
+        let name = v["name"]
+            .as_str()
+            .and_then(|s| s.strip_prefix("/reserved-memory/mblock-"))
+            .and_then(|s| s.split_once('-'))
+            .ok_or("invalid fixed name")?
+            .1;
+        if blocks.get(name).map(range).transpose()? != Some(range(v)?) {
+            return Err("fixed reservation disagrees with mblock");
+        }
+    }
+    for gap in gaps {
+        spans.push(range(gap)?)
+    }
+    let merged = union(spans);
+    for &(lo, hi) in &merged {
+        println!("exclude [{lo:#x}, {hi:#x})")
+    }
+    println!(
+        "{} merged exclusions ({} bytes), {} unresolved dynamic requests",
+        merged.len(),
+        merged.iter().map(|(a, b)| b - a).sum::<u64>(),
+        dynamic.len()
+    );
+    Ok(())
+}
+pub fn run(path: &Path) -> ExitCode {
+    let result = std::fs::read(path)
+        .map_err(|e| e.to_string())
+        .and_then(|b| serde_json::from_slice(&b).map_err(|e| e.to_string()))
+        .and_then(|v| audit(&v).map_err(str::to_owned));
+    if let Err(e) = result {
+        eprintln!("Invalid evidence: {e}");
+        return ExitCode::FAILURE;
+    }
+    eprintln!("Placement blocked: recovery snapshot only. Live LK ownership and dynamic allocations unknown.");
+    ExitCode::from(2)
+}
+#[test]
+fn overlapping_and_adjacent() {
+    assert_eq!(
+        union(vec![(30, 40), (2, 6), (5, 9), (3, 4), (9, 12)]),
+        vec![(2, 12), (30, 40)]
+    );
+}
+#[test]
+fn invalid_ranges() {
+    for (base, size) in [(0, 1), (DRAM.0, 0), (DRAM.1, 1), (DRAM.0, u64::MAX)] {
+        assert!(range(&serde_json::json!({"base":base,"size":size})).is_err())
+    }
+}
