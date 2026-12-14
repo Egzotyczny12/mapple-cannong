@@ -13,6 +13,55 @@ Cannong's device tree binds USB to MediaTek MTU3 (`mtu3_phone`): MAC at
 The host-tested probe in `src/mtu3.rs` checks power/clock status before its
 single read-only speed sample. It has no endpoint or packet path.
 
+## Read-only recovery observation (2026-12-14)
+
+The connected recovery environment reported model `Redmi Note 9T`,
+`ro.product.device=cannons`, and an empty `ro.soc.model`. The bootloader's
+earlier `product=cannong` observation remains the port codename evidence; the
+recovery property differs and should not be used by itself to rename the port.
+The live MTU3 node is `compatible=mediatek,mt6853-mtu3`, `dr_mode=otg`, with
+`sys_ck`, `rel_clk`, `dma_ck`, and `host_ck`, and one PHY named `port0_phy`.
+Its node has neither an `iommus` nor a `dma-ranges` property. The platform
+device has no `/sys/bus/platform/devices/11201000.mtu3_0/iommu_group` link and
+does not appear in the recovery kernel's exposed IOMMU group device lists.
+Other MediaTek devices do appear in those groups, so this is evidence against
+a standard MTU3 IOMMU attachment, not proof that no SoC address translation
+can affect USB DMA.
+
+The filtered recovery kernel log identifies driver `mtu3_phone`, reports U3 IP
+version `0x20180724`, `DMA 36bits:1`, and eight TX plus eight RX endpoints. It
+reports SuperSpeed as the maximum, then negotiates the connected gadget at
+high speed. The recovery kernel config has `CONFIG_USB_MTU3_DUAL_ROLE=y` and
+`CONFIG_USB_MTU3_PLAT_PHONE=y`. These readings show what the Linux recovery
+driver configures; XNU still needs to choose and validate its own DMA contract.
+
+## XNU DMA allocation route
+
+The staged XNU tree already provides a useful allocation path in its IOKit
+memory-descriptor API. `IOBufferMemoryDescriptor::inTaskWithPhysicalMask`
+allocates a buffer constrained by an address-bit mask; with
+`kIOMemoryPhysicallyContiguous`, `getPhysicalSegment(...,
+kIOMemoryMapperNone)` can provide the device-visible physical segment. Existing
+Mapple drivers use this API for Wi-Fi and GPU memory. The Wi-Fi path also uses
+`performOperation(kIOMemoryIncoherentIOFlush, ...)` for cache synchronization.
+
+For MTU3, allocate and retain a bounded DMA arena before enabling QMU, verify
+the physical segment and its complete length against the 36-bit limit, and
+perform the required cache synchronization around descriptor and buffer
+ownership changes. Do not allocate from the panic path. The current USB status
+probe remains read-only, and no QMU descriptor has been submitted to hardware.
+
+`src/mtu3.rs` now contains the pure 16-byte GPD formatter
+`cannong_mtu3_qmu_prepare_gpd` and the separate ownership-bit publisher
+`cannong_mtu3_qmu_publish_gpd`. The formatter validates 36-bit addresses,
+descriptor alignment, direction and length; it computes the hardware checksum
+while leaving HWO clear. The publisher sets HWO between AArch64 store barriers.
+The caller still must synchronize the descriptor body, publish HWO, synchronize
+that ownership change, and respect cache-line ownership if the ring is not
+coherent. `scripts/mtu3-object.sh out/cannong_mtu3.o` successfully built the
+arm64 kernel object on 2026-12-14. This is a compile result only; the helpers
+are not called from the boot path and have not been tested against MTU3.
+
 Open Mapple's existing `bsd/dev/usb_link.c` is a different controller backend.
 It targets an MT6781 MUSB controller and T-PHY, selects endpoints through an
 indexed register bank, moves bytes through PIO FIFOs, and implements its own
@@ -65,6 +114,8 @@ References:
 * [Pinned MTU3 QMU implementation](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/usb/mtu3/mtu3_qmu.c)
 * [Pinned MTU3 gadget endpoint implementation](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/usb/mtu3/mtu3_gadget.c)
 * [Pinned MTU3 platform initialization](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/usb/mtu3/mtu3_plat.c)
+* [XNU Wi-Fi DMA allocation example](https://github.com/open-mapple/xnu_kernel_mediatek_common/blob/9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c/iokit/Kernel/arm/MT6631WiFi.cpp)
+* [XNU physically masked descriptor API](https://github.com/open-mapple/xnu_kernel_mediatek_common/blob/9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c/iokit/IOKit/IOBufferMemoryDescriptor.h)
 
 ## Work order and exit gates
 

@@ -5,6 +5,127 @@
 use core::sync::atomic::{AtomicI32, Ordering};
 static LAST: AtomicI32 = AtomicI32::new(-5);
 
+const QMU_GPD_BYTES: usize = 16;
+const QMU_GPD_IOC: u8 = 1 << 7;
+const QMU_GPD_HWO: u8 = 1;
+const QMU_GPD_TX_ZLP: u8 = 1 << 5;
+const QMU_DMA_LIMIT: u64 = 1 << 36;
+
+/// Build one MediaTek QMU general-purpose descriptor for the MT6853's 36-bit
+/// device controller. This only formats memory; it never maps DMA memory,
+/// synchronizes caches, touches MMIO, or starts a queue.
+///
+/// `direction` is 0 for TX and 1 for RX. `zero_packet` is 0 or 1 and is only
+/// valid for TX. The output has HWO clear and a checksum computed as if HWO
+/// were set. The caller must sync the descriptor body, call
+/// `cannong_mtu3_qmu_publish_gpd`, sync the ownership byte, then make the queue
+/// visible to QMU. The ring's cache-line ownership policy is still the caller's
+/// responsibility.
+///
+/// Returns 0 on success; -1 for a null or unaligned output pointer; -2 for an
+/// invalid direction/flag combination; -3 for an out-of-range or unaligned
+/// next-descriptor address; -4 for an invalid data address or length.
+///
+/// # Safety
+/// `out` must point to a writable 16-byte descriptor slot, aligned to 16 bytes.
+/// The caller must keep this slot unavailable to QMU until it has synchronized
+/// the descriptor body and explicitly published HWO.
+#[no_mangle]
+pub unsafe extern "C" fn cannong_mtu3_qmu_prepare_gpd(
+    out: *mut u8,
+    next_pa: u64,
+    buffer_pa: u64,
+    length: u32,
+    direction: u32,
+    zero_packet: u32,
+) -> i32 {
+    if out.is_null() || out.addr() & (QMU_GPD_BYTES - 1) != 0 {
+        return -1;
+    }
+    if direction > 1 || zero_packet > 1 || (direction == 1 && zero_packet != 0) {
+        return -2;
+    }
+    if next_pa == 0 || next_pa >= QMU_DMA_LIMIT || next_pa & (QMU_GPD_BYTES as u64 - 1) != 0 {
+        return -3;
+    }
+    if buffer_pa >= QMU_DMA_LIMIT
+        || length > u16::MAX as u32
+        || (direction == 1 && length == 0)
+        || (length != 0 && buffer_pa == 0)
+    {
+        return -4;
+    }
+    if buffer_pa + length as u64 > QMU_DMA_LIMIT {
+        return -4;
+    }
+
+    let mut bytes = [0u8; QMU_GPD_BYTES];
+    bytes[0] = QMU_GPD_IOC;
+    bytes[4..8].copy_from_slice(&(next_pa as u32).to_le_bytes());
+    bytes[8..12].copy_from_slice(&(buffer_pa as u32).to_le_bytes());
+
+    if direction == 0 {
+        // TX stores the next and buffer address high nibbles in data_buf_len.
+        let high = (((next_pa >> 32) as u16 & 0x0f) << 4)
+            | ((buffer_pa >> 32) as u16 & 0x0f);
+        bytes[2..4].copy_from_slice(&high.to_le_bytes());
+        bytes[12..14].copy_from_slice(&(length as u16).to_le_bytes());
+        if zero_packet != 0 {
+            bytes[15] = QMU_GPD_TX_ZLP;
+        }
+    } else {
+        // RX stores capacity in data_buf_len and address high nibbles in ext_len.
+        bytes[2..4].copy_from_slice(&(length as u16).to_le_bytes());
+        bytes[14] = (((next_pa >> 32) as u8 & 0x0f) << 4)
+            | ((buffer_pa >> 32) as u8 & 0x0f);
+    }
+
+    // QMU validates the checksum as though HWO were already set.
+    let sum = bytes.iter().fold(0u8, |sum, byte| sum.wrapping_add(*byte));
+    bytes[1] = 0xffu8.wrapping_sub(sum.wrapping_add(QMU_GPD_HWO));
+    unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), out, QMU_GPD_BYTES) };
+    core::sync::atomic::compiler_fence(Ordering::Release);
+    0
+}
+
+/// Publish a previously prepared descriptor to QMU by setting its HWO bit.
+/// The caller must have synchronized all other descriptor bytes first, and
+/// must synchronize the ownership byte before queue start/resume. This helper
+/// does not perform cache maintenance or ring management.
+///
+/// Returns 0 on success; -1 for a null or unaligned pointer; -2 if HWO is
+/// already set.
+///
+/// # Safety
+/// `out` must point to a writable, 16-byte-aligned QMU descriptor. No device
+/// may concurrently own the descriptor before this call.
+#[no_mangle]
+pub unsafe extern "C" fn cannong_mtu3_qmu_publish_gpd(out: *mut u8) -> i32 {
+    if out.is_null() || out.addr() & (QMU_GPD_BYTES - 1) != 0 {
+        return -1;
+    }
+    let flag = unsafe { out.read_volatile() };
+    if flag & QMU_GPD_HWO != 0 {
+        return -2;
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        core::arch::asm!("dmb oshst", options(nostack, preserves_flags));
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    core::sync::atomic::compiler_fence(Ordering::Release);
+
+    unsafe { out.write_volatile(flag | QMU_GPD_HWO) };
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        core::arch::asm!("dmb sy", options(nostack, preserves_flags));
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    core::sync::atomic::compiler_fence(Ordering::Release);
+    0
+}
+
 /// A panic must never poll USB. -5 means no reader has sampled the hardware.
 #[no_mangle]
 pub extern "C" fn cannong_mtu3_last() -> i32 {
