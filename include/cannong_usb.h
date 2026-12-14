@@ -24,8 +24,8 @@ enum cannong_usb_ep0_action {
 
 enum cannong_usb_ep0_step_kind {
 	CANNONG_USB_STEP_TX_DATA = 1,
-	CANNONG_USB_STEP_TX_STATUS = 2,
-	CANNONG_USB_STEP_WAIT_OUT_STATUS = 3,
+	CANNONG_USB_STEP_DATA_END = 2,
+	CANNONG_USB_STEP_WAIT_COMPLETE = 3,
 	CANNONG_USB_STEP_COMPLETE = 4,
 };
 
@@ -101,15 +101,16 @@ int32_t cannong_usb_ep0_handle(const struct cannong_usb_config *config,
 			       struct cannong_usb_ep0_reply *reply);
 int32_t cannong_usb_ep0_commit(struct cannong_usb_state *state,
 			       const struct cannong_usb_ep0_reply *reply);
-/* Begin after handle; call next/tx_complete for IN packets, rx_status for the
- * host OUT status packet, and commit only after STEP_COMPLETE. */
+/* Begin after handle; copy TX_DATA ranges to FIFO and report each IN packet
+ * with tx_complete. Map DATA_END to MTU3 EP0_DATAEND (also SETUPPKTRDY for
+ * no-data requests), wait for the controller handshake, report it with
+ * dataend_complete, then commit status actions after STEP_COMPLETE. */
 int32_t cannong_usb_ep0_transfer_begin(struct cannong_usb_ep0_transfer *transfer,
 				       uint16_t requested_length,
 				       const struct cannong_usb_ep0_reply *reply);
 int32_t cannong_usb_ep0_next(struct cannong_usb_ep0_transfer *transfer,
 			     struct cannong_usb_ep0_step *step);
 int32_t cannong_usb_ep0_tx_complete(struct cannong_usb_ep0_transfer *transfer);
-int32_t cannong_usb_ep0_rx_status(struct cannong_usb_ep0_transfer *transfer,
-				  uint16_t received_length);
+int32_t cannong_usb_ep0_dataend_complete(struct cannong_usb_ep0_transfer *transfer);
 
 #endif

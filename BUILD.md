@@ -132,7 +132,7 @@ The host fixture maps GICD and GICR at the DT-described physical ranges. Its syn
 
 The harness emulates the ARM `AT S1E1R` instruction by walking the final XNU tables and returning the resulting address. This is a software model, not hardware MMU enforcement or a device boot. Unicorn reports a generic maximum ARM64 CPU model. The run does not establish that the real loader can provide the tested memory window or that this kernel boots on cannong. Placement remains blocked because the fixture overlaps the possible CMA allocation window.
 
-### CDC-ECM descriptor and EP0 layer build
+### CDC-ECM descriptor and initial EP0 sequencer build
 
 The software-only CDC-ECM layer in `src/usb.rs` is included in the no_std MTU3 object. The incremental `make linux-build` linked its eight exported C ABI entry points into both kernel exports. `make linux-check` accepted the stripped and unstripped Mach-O files, and `scripts/check-board.sh` confirmed the object symbols and absence of Rust runtime dependencies. No test target, phone, MTU3 register, or USB transfer was run for this milestone.
 
@@ -142,3 +142,24 @@ The software-only CDC-ECM layer in `src/usb.rs` is included in the no_std MTU3 o
 | cannong-kernel.unstripped | 19725136 | 84f5a65a1063a3b37611de9d5ea5549eed3664f6efe92ccde422920b0bf082e2 |
 
 These are local development artifacts; keep them out of source control. The descriptor, setup decoder and packet sequencer are not yet called by XNU EP0 code, and do not establish controller ownership or USB interoperability.
+
+### MTU3 EP0 DATAEND sequencer correction
+
+The packet sequencer now matches the pinned MTU3 EP0 flow: it emits DATAEND
+after the final IN packet, and emits SETUPPKTRDY plus DATAEND for a no-data
+request. The caller waits for the controller handshake before reporting
+`cannong_usb_ep0_dataend_complete`; it no longer models an explicit IN status
+packet or host OUT status packet. The Linux MTU3 source is a GPL-2.0 reference
+only and no implementation was copied. The XNU EP0 path still does not call
+this sequencer, and no controller register or phone was used.
+
+`make linux-build`, `make linux-check`, `scripts/check-board.sh`, and
+`git diff --check` completed successfully. These are build and symbol checks;
+no test target was run.
+
+| Local file under out/ | Bytes | SHA-256 for this build |
+| --- | ---: | --- |
+| cannong-kernel | 15752120 | 98bb478655c6acb7629ddef25d0a0457a03a51f543f6ba6f4ec33a094d6878c6 |
+| cannong-kernel.unstripped | 19725144 | 6cf39194af03c792b00cb486351457e16068dba1d221b19289a4219fc5a013a1 |
+
+These are local development artifacts; keep them out of source control.

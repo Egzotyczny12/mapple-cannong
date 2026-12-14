@@ -147,22 +147,31 @@ available; the serial number index is zero. Interface numbers are fixed at 0
 The EP0 decoder handles device/configuration/string `GET_DESCRIPTOR`,
 `GET_STATUS`, `SET_ADDRESS`, `GET/SET_CONFIGURATION`, `GET/SET_INTERFACE`, and
 CDC `SET_ETHERNET_PACKET_FILTER`. It returns actions separately from the
-response so the controller can apply address/configuration/interface/filter
-changes only after the control status stage completes. Unsupported requests
+response so software state commits only after the control status stage. A
+future controller backend must also honor controller-specific staging; for
+example, the Linux MTU3 reference programs its address register in its standard
+request handler before completing the status stage. Unsupported requests
 return a stall result. `GET_STATUS` currently reports zero for supported
 recipients; endpoint halt and remote-wakeup feature requests are not
-implemented. These routines are exported from the MTU3 Rust object
-and checked in the kernel executable. Their `repr(C)` declarations and
-host-endian setup-field contract are in [`include/cannong_usb.h`](../include/cannong_usb.h),
-and the packet sequencer splits IN data into 64-byte packets, emits a required
-terminating ZLP, waits for the host's OUT status packet, or schedules the IN
-status packet for no-data requests. It returns FIFO byte offsets and deferred
-actions but performs no FIFO access or CSR write. The integration order is
-`ep0_handle` → `ep0_transfer_begin` → repeated `ep0_next`; the backend copies
-each TX_DATA range to FIFO and reports the TX acknowledgement with
-`ep0_tx_complete`. After WAIT_OUT_STATUS it reads and acknowledges the OUT
-status packet, then calls `ep0_rx_status`. It applies a returned action only
-after STEP_COMPLETE. No XNU EP0 callback calls this sequence yet.
+implemented. These routines are exported from the MTU3 Rust object and checked
+in the kernel executable. Their `repr(C)` declarations and host-endian
+setup-field contract are in [`include/cannong_usb.h`](../include/cannong_usb.h).
+
+The packet sequencer splits IN data into 64-byte packets and emits a required
+terminating ZLP. The MTU3 Linux reference sets `EP0_DATAEND` after the final IN
+packet and together with setup acknowledgement for requests with no data; the
+sequencer therefore emits `STEP_DATA_END` instead of modeling a separate
+status packet or waiting for an OUT status packet. It returns FIFO byte offsets
+and deferred actions but performs no FIFO access or CSR write. The integration
+order is `ep0_handle` → `ep0_transfer_begin` → repeated `ep0_next`; the backend
+copies each `STEP_TX_DATA` range to FIFO and reports the packet completion with
+`ep0_tx_complete`. It maps `STEP_DATA_END` to the controller operation, waits
+for the MTU3 completion indication (the reference observes `EP0_DATAEND`
+clearing), then calls `ep0_dataend_complete`. It applies returned software
+state only after `STEP_COMPLETE`. No XNU EP0 callback calls this sequence yet.
+The source is pinned to Linux commit
+[`6192310`](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/usb/mtu3/mtu3_gadget_ep0.c)
+and remains a GPL-2.0 hardware reference; its implementation was not copied.
 
 This remains protocol formatting and packet sequencing only. There is no EP0
 PIO execution, endpoint programming, QMU ring, interrupt or polling path, reset

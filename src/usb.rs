@@ -33,17 +33,16 @@ const ACTION_SET_INTERFACE: u8 = 3;
 const ACTION_SET_PACKET_FILTER: u8 = 4;
 
 const TRANSFER_IN_DATA: u8 = 1;
-const TRANSFER_IN_STATUS: u8 = 2;
-const TRANSFER_WAIT_OUT_STATUS: u8 = 3;
+const TRANSFER_DATA_END: u8 = 2;
+const TRANSFER_WAIT_COMPLETE: u8 = 3;
 const TRANSFER_COMPLETE: u8 = 4;
 
 const IN_FLIGHT_NONE: u8 = 0;
 const IN_FLIGHT_DATA: u8 = 1;
-const IN_FLIGHT_STATUS: u8 = 2;
 
 const STEP_TX_DATA: u8 = 1;
-const STEP_TX_STATUS: u8 = 2;
-const STEP_WAIT_OUT_STATUS: u8 = 3;
+const STEP_DATA_END: u8 = 2;
+const STEP_WAIT_COMPLETE: u8 = 3;
 const STEP_COMPLETE: u8 = 4;
 
 const EP0_MAX_PACKET_BYTES: u16 = 64;
@@ -636,8 +635,9 @@ pub unsafe extern "C" fn cannong_usb_ep0_commit(
 ///
 /// `requested_length` is the setup packet's `wLength`; `reply` is the result
 /// from `cannong_usb_ep0_handle`. A data response is split into 64-byte EP0
-/// packets and may require a terminating ZLP. A no-data request schedules an
-/// IN status packet. No FIFO or controller register is accessed.
+/// packets and may require a terminating ZLP. A no-data request schedules the
+/// MTU3 DATAEND operation, which completes its status stage in hardware. No
+/// FIFO or controller register is accessed.
 ///
 /// Returns 0 on success, -1 for an inconsistent reply, or -2 for null pointers.
 ///
@@ -671,7 +671,7 @@ pub unsafe extern "C" fn cannong_usb_ep0_transfer_begin(
                 && reply.length == 0
                 && reply.action <= ACTION_SET_PACKET_FILTER =>
         {
-            (TRANSFER_IN_STATUS, 0, 0)
+            (TRANSFER_DATA_END, 0, 0)
         }
         _ => return -1,
     };
@@ -695,9 +695,10 @@ pub unsafe extern "C" fn cannong_usb_ep0_transfer_begin(
 ///
 /// Returns 0 on success, -1 for invalid transfer state, or -2 for null
 /// pointers. `STEP_TX_DATA` gives the response-buffer range to write to FIFO;
-/// `STEP_TX_STATUS` requests a zero-length IN status packet;
-/// `STEP_WAIT_OUT_STATUS` waits for the host's zero-length OUT status packet;
-/// and `STEP_COMPLETE` carries the deferred reply/action after the handshake.
+/// `STEP_DATA_END` asks the MTU3 backend to complete the transfer with
+/// EP0_DATAEND (and SETUPPKTRDY for a no-data request);
+/// `STEP_WAIT_COMPLETE` waits for that handshake; and `STEP_COMPLETE` carries
+/// the deferred reply/action after completion.
 ///
 /// # Safety
 /// `transfer` must be readable and writable. `step` must be writable. Their
@@ -735,8 +736,9 @@ pub unsafe extern "C" fn cannong_usb_ep0_next(
             } else if transfer.zero_needed != 0 && transfer.zero_sent == 0 {
                 0
             } else {
-                transfer.phase = TRANSFER_WAIT_OUT_STATUS;
-                next.kind = STEP_WAIT_OUT_STATUS;
+                transfer.phase = TRANSFER_WAIT_COMPLETE;
+                next.kind = STEP_DATA_END;
+                next.reply = transfer.reply;
                 unsafe { step.write(next) };
                 return 0;
             };
@@ -746,14 +748,15 @@ pub unsafe extern "C" fn cannong_usb_ep0_next(
             next.offset = transfer.offset;
             next.length = length;
         }
-        TRANSFER_IN_STATUS => {
+        TRANSFER_DATA_END => {
             if transfer.requested_length != 0 || transfer.total_length != 0 {
                 return -1;
             }
-            transfer.in_flight = IN_FLIGHT_STATUS;
-            next.kind = STEP_TX_STATUS;
+            transfer.phase = TRANSFER_WAIT_COMPLETE;
+            next.kind = STEP_DATA_END;
+            next.reply = transfer.reply;
         }
-        TRANSFER_WAIT_OUT_STATUS => next.kind = STEP_WAIT_OUT_STATUS,
+        TRANSFER_WAIT_COMPLETE => next.kind = STEP_WAIT_COMPLETE,
         TRANSFER_COMPLETE => {
             next.kind = STEP_COMPLETE;
             next.reply = transfer.reply;
@@ -766,10 +769,10 @@ pub unsafe extern "C" fn cannong_usb_ep0_next(
 
 /// Notify the state machine that the current IN packet was acknowledged.
 ///
-/// Returns 0 on success, -1 when no IN packet is pending, or -2 for a null
-/// pointer. A status packet completes the transaction; a data packet advances
-/// the response offset. The next call to `cannong_usb_ep0_next` exposes the
-/// following data packet, ZLP, or OUT-status wait.
+/// Returns 0 on success, -1 when no IN data packet is pending, or -2 for a null
+/// pointer. A data packet advances the response offset. The next call to
+/// `cannong_usb_ep0_next` exposes the following data packet, terminating ZLP,
+/// or MTU3 DATAEND operation.
 ///
 /// # Safety
 /// `transfer` must be a writable `Ep0Transfer`.
@@ -803,32 +806,26 @@ pub unsafe extern "C" fn cannong_usb_ep0_tx_complete(transfer: *mut Ep0Transfer)
             transfer.in_flight = IN_FLIGHT_NONE;
             0
         }
-        (TRANSFER_IN_STATUS, IN_FLIGHT_STATUS) => {
-            transfer.phase = TRANSFER_COMPLETE;
-            transfer.in_flight = IN_FLIGHT_NONE;
-            0
-        }
         _ => -1,
     }
 }
 
-/// Complete the host-to-device OUT status stage after an IN data transfer.
+/// Complete the EP0 status handshake after the backend observes DATAEND clear.
 ///
-/// `received_length` must be zero. Returns 0 on success, -1 for an unexpected
-/// phase or nonempty status packet, or -2 for a null pointer.
+/// The MTU3 controller completes the status stage after EP0_DATAEND is set. The
+/// backend calls this only after its controller-specific completion signal is
+/// observed. Returns 0 on success, -1 for an unexpected phase, or -2 for a null
+/// pointer.
 ///
 /// # Safety
 /// `transfer` must be a writable `Ep0Transfer`.
 #[no_mangle]
-pub unsafe extern "C" fn cannong_usb_ep0_rx_status(
-    transfer: *mut Ep0Transfer,
-    received_length: u16,
-) -> i32 {
+pub unsafe extern "C" fn cannong_usb_ep0_dataend_complete(transfer: *mut Ep0Transfer) -> i32 {
     if transfer.is_null() {
         return -2;
     }
     let transfer = unsafe { &mut *transfer };
-    if transfer.phase != TRANSFER_WAIT_OUT_STATUS || received_length != 0 {
+    if transfer.phase != TRANSFER_WAIT_COMPLETE {
         return -1;
     }
     transfer.phase = TRANSFER_COMPLETE;
