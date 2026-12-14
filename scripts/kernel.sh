@@ -14,6 +14,8 @@ git -C "$refs/mapple_build" archive 33366bc83038e7c2edb37cd669444f9345259cbd | t
 git -C "$refs/xnu_kernel_mediatek_common" archive 9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c | tar xf - -C "$k"
 git init -q "$k"
 for patch in "$root"/patches/*.patch; do git -C "$k" apply --whitespace=error "$patch"; done
+# Share the open assembly and pmap profile only. Device drivers are excluded by 0003.
+cp "$k/config/MASTER.arm64.mt6781" "$k/config/MASTER.arm64.mt6853"
 # mka enumerates tracked files in both layers. The common patch supplies
 # the whole target so there are no SoC overlay files to copy yet.
 git -C "$k" add -f .

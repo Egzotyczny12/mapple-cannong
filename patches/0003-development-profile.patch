@@ -1,0 +1,123 @@
+diff --git a/bsd/conf/files b/bsd/conf/files
+index 0b34ea8..0706a9f 100644
+--- a/bsd/conf/files
++++ b/bsd/conf/files
+@@ -104,22 +104,6 @@ bsd/dev/dtrace/fasttrap.c		optional config_dtrace
+ bsd/dev/random/randomdev.c		standard
+ 
+ bsd/dev/memdev.c			standard
+-bsd/dev/mtk_ufs.c			standard
+-bsd/dev/proc_sampler.c			standard
+-bsd/dev/mt6358_gauge.c		standard
+-bsd/dev/usb_link.c			standard
+-bsd/dev/mt6631_wifi.c			standard
+-bsd/dev/mt6631_wpa.c			standard
+-bsd/dev/mt6631_wlan.c			standard
+-bsd/dev/mtk_bt.c			standard
+-bsd/dev/mtk_btsk.c			standard
+-bsd/dev/mapple_audio.c			standard
+-bsd/dev/mtk_audio.c			standard
+-bsd/dev/mtk_torch.c			standard
+-bsd/dev/mtk_scp.c			standard
+-bsd/dev/mtk_cam.c			standard
+-bsd/dev/speaker_guard.c			standard
+-bsd/dev/mapple_sysctl.c			standard
+ bsd/dev/mem.c				standard
+ bsd/dev/munge.c 			optional config_requires_u32_munging
+ bsd/dev/unix_startup.c			standard
+diff --git a/iokit/DriverKit/IORPC.h b/iokit/DriverKit/IORPC.h
+index 3ded78c..afb2c42 100644
+--- a/iokit/DriverKit/IORPC.h
++++ b/iokit/DriverKit/IORPC.h
+@@ -224,6 +224,9 @@ struct IORPC {
+ 	IORPCMessageMach * reply;
+ 	uint32_t           sendSize;
+ 	uint32_t           replySize;
++#ifdef KERNEL
++	IORPCMessage *     kernelContent;
++#endif /* KERNEL */
+ };
+ typedef struct IORPC IORPC;
+ 
+diff --git a/iokit/IOKit/IORPC.h b/iokit/IOKit/IORPC.h
+index 3ded78c..9fdf4b6 100644
+--- a/iokit/IOKit/IORPC.h
++++ b/iokit/IOKit/IORPC.h
+@@ -224,6 +224,9 @@ struct IORPC {
+ 	IORPCMessageMach * reply;
+ 	uint32_t           sendSize;
+ 	uint32_t           replySize;
++#ifdef KERNEL
++	IORPCMessage     * kernelContent;
++#endif /* KERNEL */
+ };
+ typedef struct IORPC IORPC;
+ 
+diff --git a/iokit/conf/files.arm64 b/iokit/conf/files.arm64
+index b03040e..922d116 100644
+--- a/iokit/conf/files.arm64
++++ b/iokit/conf/files.arm64
+@@ -15,25 +15,7 @@ iokit/Kernel/arm/MappleKeyStore.cpp                               optional iokit
+ iokit/Kernel/arm/MappleWatchdog.cpp                               optional iokitcpp
+ iokit/Kernel/arm/MappleAMFI.cpp                                   optional iokitcpp
+ iokit/Kernel/arm/MappleSurface.cpp                                optional iokitcpp
+-iokit/Kernel/arm/MappleFramebuffer.cpp                            optional iokitcpp
+-iokit/Kernel/arm/MappleGIC.cpp                                    optional iokitcpp
+-iokit/Kernel/arm/MTKPwrap.cpp                                   optional iokitcpp
+-iokit/Kernel/arm/MTKEINT.cpp                                    optional iokitcpp
+-iokit/Kernel/arm/MT6358PMIC.cpp                                    optional iokitcpp
+-iokit/Kernel/arm/MTKIO.cpp                                      optional iokitcpp
+-iokit/Kernel/arm/MappleGPU.cpp                                     optional iokitcpp
+-iokit/Kernel/arm/MappleGPUUserClient.cpp                           optional iokitcpp
+-iokit/Kernel/arm/MapplePowerSource.cpp                                optional iokitcpp
+-iokit/Kernel/arm/BQ27Z561Battery.cpp                                 optional iokitcpp
+-iokit/Kernel/arm/MT6631WiFi.cpp                                    optional iokitcpp
+-iokit/Kernel/arm/MT6631WLAN.cpp                                    optional iokitcpp
+-iokit/Kernel/arm/MappleBluetooth.cpp                               optional iokitcpp
+ iokit/Kernel/arm/hid/MappleHID.cpp                                optional iokitcpp
+-iokit/Kernel/arm/hid/MappleSPU.cpp                                optional iokitcpp
+-iokit/Kernel/arm/hid/MTKKeypad.cpp                              optional iokitcpp
+-iokit/Kernel/arm/hid/MT6358Keys.cpp                            optional iokitcpp
+-iokit/Kernel/arm/hid/GT9896.cpp                              optional iokitcpp
+-iokit/Kernel/arm/hid/ILI7807S.cpp                          optional iokitcpp
+ iokit/Kernel/arm/hid/IOHIDEvent.cpp                              optional iokitcpp
+ iokit/Kernel/arm/hid/IOHIDEventServiceQueue.cpp                  optional iokitcpp
+ iokit/Kernel/arm/hid/IOHIDEventServiceUserClient.cpp             optional iokitcpp
+diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
+index a7c46cf..2063c71 100644
+--- a/osfmk/arm64/machine_routines.c
++++ b/osfmk/arm64/machine_routines.c
+@@ -2180,17 +2180,17 @@ ml_get_decrementer(void)
+ 	return dec;
+ }
+ 
+-#if defined(MT6781)
++#if defined(MT6781) || defined(MT6853)
+ /*
+  * Open Mapple: arm_vm_init() calls this unconditionally; Apple's definition (it
+  * enters the PPL/monitor) ships only in the closed per-SoC library. There is
+- * no monitor on MT6781.
++ * no monitor on MT6781 or in the MT6853 compile-only scaffold.
+  */
+ void
+ ml_enable_monitor(void)
+ {
+ }
+-#endif /* MT6781 */
++#endif /* MT6781 || MT6853 */
+ 
+ boolean_t
+ ml_get_timer_pending(void)
+diff --git a/osfmk/arm64/proc_reg.h b/osfmk/arm64/proc_reg.h
+index d5a19c2..0b11a5a 100644
+--- a/osfmk/arm64/proc_reg.h
++++ b/osfmk/arm64/proc_reg.h
+@@ -213,7 +213,7 @@
+ /* D-Cache. */
+ #define MMU_CLINE   6
+ 
+-#elif defined (MT6781) /* Qualcomm Kryo 470: Cortex-A76 + Cortex-A55 */
++#elif defined(MT6781) || defined(MT6853) /* Qualcomm Kryo 470: Cortex-A76 + Cortex-A55 */
+ 
+ /* I-Cache. */
+ #define MMU_I_CLINE 6
