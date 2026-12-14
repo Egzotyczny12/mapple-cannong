@@ -16,10 +16,12 @@ single read-only speed sample. It has no endpoint or packet path.
 
 ## Read-only recovery observation (2026-12-14)
 
-The connected recovery environment reported model `Redmi Note 9T`,
-`ro.product.device=cannons`, and an empty `ro.soc.model`. The bootloader's
-earlier `product=cannong` observation remains the port codename evidence; the
-recovery property differs and should not be used by itself to rename the port.
+The connected recovery environment currently reports model `Redmi Note 9T`,
+`ro.product.device=cannon`, `ro.product.name=fox_cannon`, and
+`ro.soc.model=mt6853`. An earlier note recorded `cannons`; the direct property
+read now says `cannon`. The bootloader's earlier `product=cannong` observation
+remains the port codename evidence; these recovery properties are recorded as
+reported and do not rename the port.
 The live MTU3 node is `compatible=mediatek,mt6853-mtu3`, `dr_mode=otg`, with
 `sys_ck`, `rel_clk`, `dma_ck`, and `host_ck`, and one PHY named `port0_phy`.
 Its node has neither an `iommus` nor a `dma-ranges` property. The platform

@@ -6,6 +6,61 @@ The 2026-12-14 read-only recovery ADB check reported `ro.product.model=Redmi Not
 
 After the fastboot query, `fastboot reboot recovery` returned `OKAY` and ADB recovery reappeared. No image, erase, or flash command was issued.
 
+## Current read-only hardware recheck (2026-12-14)
+
+ADB currently sees the phone in `recovery`. Direct `getprop` reads returned
+`ro.product.model=Redmi Note 9T`, `ro.product.device=cannon`,
+`ro.product.name=fox_cannon`, and `ro.soc.model=mt6853`; `ro.board.platform`
+and `ro.boot.hardware` also report `mt6853`. This differs from the earlier
+Android 15 capture where `ro.soc.model` was empty. The bootloader query still
+reports `product=cannong`; keep `cannong` as this port's codename and record
+the recovery properties as reported rather than treating those names as
+interchangeable.
+
+The live CPU info lists eight ARMv8 cores: six with part `0xd05` and two with
+part `0xd0b`. The pinned [MT6853 Linux device tree](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/arch/arm64/boot/dts/mediatek/mt6853.dts)
+identifies those clusters as Cortex-A55 and Cortex-A76 respectively. MediaTek's
+[Dimensity 800U specifications](https://i.mediatek.com/dimensity-800U) specify
+six A55 cores up to 2 GHz and two A76 cores up to 2.4 GHz, with a Mali-G57 MC3;
+Arm's [Cortex-A comparison](https://developer.arm.com/-/media/Arm%20Developer%20Community/PDF/Cortex-A%20R%20M%20datasheets/Arm%20Cortex-A%20Comparison%20Table_v4.ashx)
+lists both core designs as Armv8.2-A. Xiaomi identifies the GPU architecture
+as Valhall on its [Redmi Note 9T specs page](https://www.mi.com/global/product/redmi-note-9t/specs/).
+
+Recovery `/proc/meminfo` reports 3,900,836 kB total and 3,571,176 kB
+available. Its `/proc/iomem` exposes 18 discontiguous `System RAM` extents
+totalling 4,148,035,584 bytes (3.863 GiB) within the DT's 4 GiB envelope
+`[0x40000000, 0x140000000)`. This is the running recovery kernel's resource
+map; it is not the LK/fastboot entry handoff and cannot establish a safe
+kernel placement. Dynamic reservations and the proposed high-memory window
+remain unresolved.
+
+The recovery block device `sda` reports vendor `SAMSUNG` and model
+`KM5V8001DM-B622` (revision `2302`), and the platform exposes `11270000.ufshci`.
+That confirms UFS rather than eMMC. Xiaomi's [product page](https://www.mi.com/global/product/redmi-note-9t/specs/)
+lists 4 GB + 128 GB as UFS 2.2 and 4 GB + 64 GB as UFS 2.1. The
+[observed Samsung part's catalog](https://mobileicchecker.com/ic/km5v8001dm-b622/)
+associates it with 128 GB UFS 2.1 and 4 GB LPDDR4X;
+the apparent revision mismatch is unresolved, so do not assume the runtime
+UFS revision from the marketing SKU.
+
+The input device is named `fts_ts`, attached to SPI4 device `spi4.0`; its
+device node reports `xiaomi,spi-for-tp` and binds to `touch_xsfer`. This
+confirms a FocalTech SPI touch path but not the exact controller silicon.
+Recovery I2C enumeration also exposes `aw87519_pa` at `6-0058` and
+`aw87359_pa` at `6-0059`. The pinned Linux [MT6853/MT6359 machine driver](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/sound/soc/mediatek/mt6853/mt6853-mt6359.c)
+uses those amp families, but recovery reported no ALSA sound cards; the
+working codec route is therefore not verified on this boot.
+
+The display identity remains `dsi_vdo_j22_43_03_0c_lcm_drv`. The pinned
+[panel driver](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/gpu/drm/panel/panel_j22_43_03_0c_vdo.c)
+uses compatible `j22_43_03_0c,vdo` and a 1080 × 2340 mode, matching Xiaomi's
+6.53-inch display dimensions; its manufacturer is not identified here. The
+recovery kernel exposes a generic `mediatek,wifi` platform node, but no
+specific Wi-Fi/Bluetooth combo-chip ID was available in this read-only
+session. Record the radio model as unknown rather than copying assumptions
+from another MT6853 phone. The Dimensity 800U provides the integrated 5G
+modem; no modem or RF path has been tested by XNU.
+
 ## Revision inventory
 
 All GitHub entries below use main unless labelled otherwise. These are references, not bundled sources.
