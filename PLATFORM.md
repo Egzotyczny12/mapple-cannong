@@ -139,6 +139,8 @@ The 2026-12-14 `make linux-build` compiled and linked
 `CannongGPIOProbe::start` with the GIC and EINT services. SHA-256 of the
 unstripped ARM64 kernel: `14701b2c86df1962456514cd72401b6b7b6662866222af2ff45d31e2e05005e9`.
 This verifies compilation and linkage only; the probe has not read hardware.
+Read-only recovery exposes no `/sys/kernel/debug` mount, so it provides no
+pinctrl debug snapshot to compare; the active mux state remains unknown.
 
 The live recovery tree exposes `mediatek,apirq` at `0x1000b000` and generic
 `mediatek,gpio`; the pinned MT6853 DT uses `mediatek,mt6853-pinctrl` for both
