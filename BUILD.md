@@ -117,4 +117,13 @@ Unicorn 2.1.4 raised a CPU exception at the instruction following the SCTLR_EL1 
 
 The first run past stage 01 faulted in strlen with a null source from pe_arm_get_soc_base_phys. XNU expects device_type under arm-io. The board fixture now supplies mt6853 and the test checks the resulting platform string and SoC base in kernel memory.
 
-The handoff test runs both kernels with the device.conf command line plus the high-window fixture flag mp_mem4g=0. A second run removes only cpus=1. Each run verifies stages 01 through 07 from the linked trace buffer, ending at entry to arm_vm_init. The version 1 ml_topology_info prefix reports one CPU with the development cap and eight without it, with CPU0 as master and one modeled cluster. This validates device tree parsing and the configured cap. Only the boot CPU executes. Virtual memory initialization has not returned and the emulated cluster description remains a board assumption.
+The handoff test runs both kernels with the device.conf command line plus the high-window fixture flag mp_mem4g=0. A second run removes only cpus=1. Each run verifies stages 01 through 07 from the linked trace buffer, ending at entry to arm_vm_init. The version 1 ml_topology_info prefix reports one CPU with the development cap and eight without it, with CPU0 as master and one modeled cluster. This validates device tree parsing and the configured cap. Only the boot CPU executes. The emulated cluster description remains a board assumption.
+
+
+### XNU memory and console startup
+
+The host execution fixture now includes the defaults and chosen/memory-map nodes read during VM setup, a 64-byte random seed, and the separate zeroed 1 MiB panic region. The headless loader shim retains the random-seed mixing call while omitting console output and inherited framebuffer fields.
+
+For both kernel exports, with cpus=1 and with the cap removed, Unicorn executed XNU through stages 10 to 20. The kernel trace confirms arm_vm_init returned, serial_init returned, and kprintf startup completed. ml_topology_info reported one and eight discovered CPUs respectively. Final page table walks resolve kernel text and the trace buffer to the expected loaded physical segments. The emulator stops on the first unmapped GIC redistributor register access in pe_init_fiq.
+
+The harness emulates the ARM AT S1E1R instruction by walking the final XNU tables and returning the resulting address. This is a software model, not an emulated GIC, timer interrupt, CPU power controller, or hardware MMU. Unicorn reports a generic maximum ARM64 CPU model. Secondary CPU startup is not attempted. The run does not establish that the real loader can provide the tested memory window or that this kernel boots on cannong.

@@ -1,5 +1,6 @@
 """Local integration test of the pinned MIT Open Mapple packer. No boot output."""
 import json
+import secrets
 from pathlib import Path
 import struct
 import subprocess
@@ -200,8 +201,9 @@ def board_fixture(start, limit):
     panic = limit - PANIC_LOG_SIZE
     assert start < panic and panic % 16384 == 0
     chosen_node = node("chosen", [
+        ("random-seed", secrets.token_bytes(64)),
         ("dram-base", u64(start)), ("dram-size", u64(panic-start)),
-        ("embedded-panic-log-size", u32(PANIC_LOG_SIZE))])
+        ("embedded-panic-log-size", u32(PANIC_LOG_SIZE))], [node("memory-map")])
     pram = node("pram", [("reg", u64(panic, PANIC_LOG_SIZE))])
     hz = hardware["timer_frequency_fdt"]
     assert hz == 13000000 and hardware["boot_cpuid_phys_header"] == 0
@@ -236,7 +238,7 @@ def board_fixture(start, limit):
     board = node("device-tree", [
         ("compatible", cstr("xiaomi,cannong") + cstr("mediatek,mt6853")),
         ("#address-cells", u32(2)), ("#size-cells", u32(2))],
-        [chosen_node, cpus, io, pram])
+        [chosen_node, node("defaults"), cpus, io, pram])
     return pack.adt.serialize(board)
 
 
@@ -244,7 +246,7 @@ def check_board(blob, phys, size, limit):
     decoded, consumed = pack.adt.parse(blob)
     assert consumed == len(blob)
     parts = {child.name: child for child in decoded.children}
-    assert set(parts) == {"chosen", "cpus", "arm-io", "pram"}
+    assert set(parts) == {"chosen", "defaults", "cpus", "arm-io", "pram"}
     log_size, = struct.unpack("<I", parts["chosen"].prop("embedded-panic-log-size"))
     assert struct.unpack("<QQ", parts["pram"].prop("reg")) == (phys+size, log_size)
     assert phys + size + log_size == limit and log_size == 1 << 20
@@ -300,7 +302,9 @@ def emulate(kernel, shim, data, tree, rd, dtb, cpu_count):
     for where, content in [(dtb,raw),(rd,data)]:
         machine.mem_map(where, (len(content)+4095)&~4095, UC_PROT_READ)
         machine.mem_write(where, content)
-    machine.mem_map(phys, args + 16384 - phys)
+    machine.mem_map(phys, size)
+    machine.mem_map(phys + size, 1 << 20)
+    machine.mem_write(phys + size, bytes(1 << 20))
     # Poison the destination so skipped BSS and boot_args clearing are observable.
     machine.mem_write(phys, b"\xa5" * (args + 16384 - phys))
     machine.reg_write(UC_ARM64_REG_SP, lo + addr["_stack_top"])
@@ -315,14 +319,20 @@ def emulate(kernel, shim, data, tree, rd, dtb, cpu_count):
     assert struct.unpack_from("<QI",ba,96) == (end,length)
     assert ba[108:716] == data[72:680]
     assert struct.unpack_from("<Q",ba,728) == (size,)
-    assert machine.mem_read(adt_pa,length) == tree.read_bytes()
+    original = tree.read_bytes()
+    seed = pack.adt.parse(original)[0].children[0].prop("random-seed")
+    assert len(seed) == 64 and original.count(seed) == 1
+    updated = bytes(machine.mem_read(adt_pa, length))
+    mixed = pack.adt.parse(updated)[0].children[0].prop("random-seed")
+    assert len(mixed) == 64 and mixed != seed and any(mixed)
+    assert updated == original.replace(seed, mixed)
     for i in range(struct.unpack_from("<I",data,12)[0]):
         va, span, pos, n = struct.unpack_from("<4Q", data, 0x2a8 + 32*i)
         assert machine.mem_read(phys+va-virt,span) == data[pos:pos+n]+bytes(span-n)
     print("ARM64 loader reached XNU entry with verified x0, segments, ADT and headless boot args")
     syms = subprocess.check_output(["llvm-nm", "--defined-only", kernel], text=True)
-    wanted = {"_arm_init", "_start_first_cpu", "_bootstrap_pagetables",
-              "_arm_vm_init", "_cannong_trace", "_topology_info", "_master_cpu",
+    wanted = {"_segTEXTB","_cpu_tte","_cpu_ttep","_gVirtBase","_segLOWEST","_arm_init", "_start_first_cpu", "_bootstrap_pagetables",
+              "_panic", "_pe_init_fiq", "_serial_init", "_arm_vm_init", "_early_console_mark", "_cannong_trace", "_topology_info", "_master_cpu",
               "_gPESoCBasePhys", "_gPESoCDeviceTypeBuffer"}
     symbols = {parts[2]: int(parts[0], 16) for parts in map(str.split, syms.splitlines())
                if len(parts) == 3 and parts[2] in wanted}
@@ -346,18 +356,24 @@ def emulate(kernel, shim, data, tree, rd, dtb, cpu_count):
     assert ((tcr >> 14) & 3, (tcr >> 30) & 3) == (2, 1)
 
     def translate(va):
-        # Only the two-level 16 KiB bootstrap tables and 32 MiB L2 blocks.
+        # Read the current translation roots, including the final kernel tables.
         assert va >> 47 in (0, 0x1ffff)
-        root = root_pa + (va >> 63) * 16384
+        reg = arm.UC_ARM64_REG_TTBR1_EL1 if va >> 63 else arm.UC_ARM64_REG_TTBR0_EL1
+        root = machine.reg_read(reg) & 0x0000ffffffffc000
         def descriptor(table, shift):
+            assert phys <= table <= phys + size - 16384
             where = table + ((va >> shift) & 2047) * 8
             return struct.unpack("<Q", machine.mem_read(where, 8))[0]
         l1 = descriptor(root, 36)
         assert l1 & 3 == 3
         table = l1 & 0x0000ffffffffc000
-        assert table in (root_pa + 32768, root_pa + 49152)
+
         block = descriptor(table, 25)
-        assert block & 0x401 == 0x401
+        if block & 3 == 3:
+            page = descriptor(block & 0x0000ffffffffc000, 14)
+            assert page & 0x403 == 0x403
+            return (page & 0x0000ffffffffc000) | (va & 16383)
+        assert block & 0x403 == 0x401
         return (block & 0x0000fffffe000000) | (va & 0x1ffffff)
 
     target = symbols["_arm_init"]
@@ -399,6 +415,41 @@ def emulate(kernel, shim, data, tree, rd, dtb, cpu_count):
     print("Topology:", topology)
     assert topology == (1, cpu_count, cpu_count - 1, 1, 0)
     assert struct.unpack("<I", read_symbol("_master_cpu", 4)) == (0,)
+    from unicorn import UC_HOOK_INSN, UcError
+    def system(uc, reg, insn, user):
+        if (insn.op0, insn.op1, insn.crn, insn.crm, insn.op2) == (1, 0, 7, 8, 0):
+            pa = translate(uc.reg_read(reg))
+            uc.reg_write(arm.UC_ARM64_REG_PAR_EL1, pa & ~4095)
+            return 1
+        return 0
+    machine.hook_add(UC_HOOK_INSN, system, None, 1, 0, arm.UC_ARM64_INS_SYS)
+    mark = symbols["_early_console_mark"]
+    stopped_at_gic = False
+    try:
+        machine.emu_start(vm_init, mark, count=20000000)
+    except UcError:
+        stopped_at_gic = True
+        # The next operation is the GIC redistributor MMIO probe. Unicorn has
+        # no device model for this board. Keep this exact boundary explicit.
+        assert machine.reg_read(UC_ARM64_REG_PC) == symbols["_pe_init_fiq"] + 0x158
+    assert stopped_at_gic
+    trace = read_symbol("_cannong_trace", 2056)
+    used, stopped = struct.unpack_from("<II", trace)
+    expected += (b"10 TTBR0 off; TLB flushed\n11 physmap table pointers rebound\n"
+                 b"12 calling pmap_bootstrap\n13 pmap_bootstrap done\n"
+                 b"14 early I/O page tables ready\n15 arm_vm_init returned\n"
+                 b"16 calling serial_init\n19 serial_init returned\n"
+                 b"20 kprintf startup complete\n")
+    assert not stopped and trace[9:8+used] == expected
+    assert machine.reg_read(arm.UC_ARM64_REG_TTBR1_EL1) != root_pa + 16384
+    # The final kernel tables translate executable and data symbols into the
+    # loaded image, while the copied ADT and boot arguments retain identity maps.
+    assert translate(symbols["_arm_init"]) == phys + symbols["_arm_init"] - virt
+    assert translate(symbols["_cannong_trace"]) == phys + symbols["_cannong_trace"] - virt
+    print(f"XNU returned from VM and serial startup with {cpu_count} CPUs discovered")
+    print(trace[9:8+used].decode().strip())
+    print("Emulation stopped at the first unmodeled GIC redistributor access")
+
 
 
 def check_high_window(kernel, tree):

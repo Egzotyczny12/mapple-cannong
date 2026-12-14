@@ -6,7 +6,7 @@
  #include <stdint.h>
 +#ifdef CANNONG_HEADLESS
 +#define con_hex(...) ((void)0)
-+#define con_hex2(...) ((void)0)
++#define con_hex2(tag, k1, v1, k2, v2) do { (void)(v1); (void)(v2); } while (0)
 +#define con_str(...) ((void)0)
 +#else
  #include "console.h"
