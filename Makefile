@@ -18,3 +18,7 @@ linux-build:
 	./scripts/linux-kernel.sh build
 linux-check:
 	./scripts/linux-kernel.sh check
+
+.PHONY: check-payload
+check-payload:
+	python3 -IB tests/payload.py

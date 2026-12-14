@@ -47,3 +47,9 @@ This is a kernel executable only. No loader, device tree handoff, USB gadget, iO
 ### Loader sizing
 
 For this Linux build, kernel-check measured a 0xfe0000 byte virtual span for cannong-kernel and 0x13a8000 for its unstripped copy. Both enter at offset 0x49b488 from __TEXT. Recalculate for every build. The span includes gaps and zero-fill across nonempty 16 KiB VM segments. A linear loader must map each segment by VM offset, copy its file-backed portion and zero its tail. A flat copy of the file cannot establish that layout. The checker requires a single ARM64 LC_UNIXTHREAD PC matching executable __start. These values exclude loader workspace, boot arguments, device tree and other payloads. Physical placement still requires the live handoff map.
+
+### Host payload regression
+
+Run `make check-payload` with both Linux exports, the private recovery observation at out/evidence.json and [Open Mapple mapple_build](https://github.com/open-mapple/mapple_build/tree/33366bc83038e7c2edb37cd669444f9345259cbd) at ../port-references/mapple_build. The local test calls the MIT packer and ADT library by dipa-studio, the HakiOS authors and Open Mapple. It uses a temporary synthetic chosen node and keeps payloads in memory.
+
+Both exports packed with ten nonempty segments and zero chained fixups. The packer rounds the virtual base down to a 32 MiB boundary. Consequently the entry offset from the payload base is 0x149f488, while the offset from __TEXT is 0x49b488. Under the upstream DRAM-base hypothesis all ten destinations intersect the recovery kernel_addr_mb allocation. The test expects this conflict and fails on a changed result for review. The shim may still occupy part of that reservation. Establish the resident shim extent and which pages LK actually releases before considering reuse. This test cannot establish live ownership or exercise the shim's fallback path.
