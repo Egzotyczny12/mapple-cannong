@@ -10,7 +10,7 @@ The patch applies to Open Mapple xnu_kernel_mediatek_common revision 9b1d659fda5
 
 The archived local observation is loader/mapple/boot/evidence.json at 8c6999eadccead3622e1daef5565dfe8afd0ad08 in the former UniXNU-cannong repository. Keep the observation outside this repository. The audit checks the 4 GiB extent, matches 21 fixed reservations by name and range to the 31 recovery allocations, and merges those allocations with seven reported gaps. This snapshot produced 21 disjoint exclusions covering 770129920 bytes. All remaining space is unclassified. Eleven dynamic requests lack final ownership information. The audit is specific to this capture format and cannot approve placement. Exit 1 indicates invalid input, 2 means placement remains blocked.
 
-Before a boot image can use a load window, capture the loader's actual memory and reservation handoff including its stack, heap, payload, device tree and dynamic allocations. Android 15 shell access to /proc/iomem and the live memory property was denied. Do not infer free RAM from the recovery snapshot.
+Before a boot image can use a load window, capture the loader's actual memory and reservation handoff including its stack, heap, payload, device tree and dynamic allocations. Android 15 shell access to `/proc/iomem` and the live memory property was denied. A read-only recovery shell is accessible, but its `/proc/iomem` and DT still do not expose the active dynamic-CMA base or the fastboot/LK handoff. Do not infer free RAM from this recovery snapshot.
 
 ## USB
 
