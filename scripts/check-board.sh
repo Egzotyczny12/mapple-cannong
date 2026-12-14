@@ -28,6 +28,10 @@ C
 done
 rustc --edition 2021 --target aarch64-apple-ios -C panic=abort -C no-redzone=yes -O --crate-type lib --emit=obj -o "$out/mtu3.o" src/mtu3.rs
 llvm-nm "$out/mtu3.o" | grep ' T _cannong_mtu3_snapshot'
+llvm-nm "$out/mtu3.o" | grep ' T _cannong_usb_device_descriptor'
+llvm-nm "$out/mtu3.o" | grep ' T _cannong_usb_ecm_config_descriptor'
+llvm-nm "$out/mtu3.o" | grep ' T _cannong_usb_ep0_handle'
+llvm-nm "$out/mtu3.o" | grep ' T _cannong_usb_ep0_commit'
 if llvm-nm -u "$out/mtu3.o" | grep .; then
     echo 'Unexpected runtime dependencies' >&2
     exit 1

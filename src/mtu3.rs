@@ -3,6 +3,10 @@
 //! bus reader. Offsets are relative to IPPC and the device MAC respectively.
 //! No address mapping, power sequencing, writes or polling here.
 use core::sync::atomic::{AtomicI32, AtomicU64, Ordering};
+
+#[path = "usb.rs"]
+pub mod usb;
+
 static LAST: AtomicI32 = AtomicI32::new(-5);
 
 const QMU_GPD_BYTES: usize = 16;

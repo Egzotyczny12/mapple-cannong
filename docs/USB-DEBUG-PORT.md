@@ -1,8 +1,9 @@
 # Cannong USB debug transport
 
-Status: read-only survey, a gated static DMA arena check, and unconnected QMU
-helpers. The kernel has a gated, read-only MTU3 status probe; it does not start
-the controller, enumerate over USB, or send packets. Keep `mp_usblink=0` and do not grant the loader
+Status: read-only survey, a gated static DMA arena check, unconnected QMU
+helpers, and a hardware-free CDC-ECM descriptor/EP0 layer. The kernel has a
+gated, read-only MTU3 status probe; it does not start the controller, enumerate
+over USB, or send packets. Keep `mp_usblink=0` and do not grant the loader
 `/chosen/cannong-usb-powered-owned` until peripheral ownership and the power,
 clock, PHY, and DMA contracts are established independently.
 
@@ -126,6 +127,41 @@ The Linux source is pinned to
 and declares GPL-2.0. Use it as a hardware and sequencing reference. Do not
 copy its implementation into the APSL kernel without a licensing review.
 
+## CDC-ECM descriptor and EP0 layer
+
+`src/usb.rs` now builds a USB 2.0 device descriptor and an 88-byte CDC-ECM
+configuration descriptor for full-speed or high-speed operation. The function
+uses an IAD, CDC control interface, Header/Union/Ethernet functional
+descriptors, an interrupt status endpoint, and the data interface's alternate
+settings 0 and 1. Bulk max packet size is 64 bytes at full speed and 512 bytes
+at high speed. The descriptor shape follows the USB-IF CDC ECM class
+specification and was cross-checked against Linux's `f_ecm.c` descriptors; the
+Linux implementation is GPL-2.0 and was read as a reference, not copied.
+
+The caller supplies VID, PID, release number, endpoint addresses, speed, power
+budget, and a locally administered unicast MAC. The source does not assign a
+vendor identity or MAC. Manufacturer, product, and MAC string descriptors are
+available; the serial number index is zero. Interface numbers are fixed at 0
+(control) and 1 (data) for this single-function configuration.
+
+The EP0 decoder handles device/configuration/string `GET_DESCRIPTOR`,
+`GET_STATUS`, `SET_ADDRESS`, `GET/SET_CONFIGURATION`, `GET/SET_INTERFACE`, and
+CDC `SET_ETHERNET_PACKET_FILTER`. It returns actions separately from the
+response so the controller can apply address/configuration/interface/filter
+changes only after the control status stage completes. Unsupported requests
+return a stall result. `GET_STATUS` currently reports zero for supported
+recipients; endpoint halt and remote-wakeup feature requests are not
+implemented. These routines are exported from the MTU3 Rust object
+and checked in the kernel executable. Their `repr(C)` declarations and
+host-endian setup-field contract are in [`include/cannong_usb.h`](../include/cannong_usb.h),
+but no XNU EP0 callback calls them yet.
+
+This is protocol formatting only. It has no EP0 PIO, endpoint programming,
+QMU ring, interrupt or polling path, reset handling, controller ownership, or
+USB host interoperability evidence. The 88-byte configuration and request
+decoder have only been cross-compiled into the kernel object; no hardware
+transfer has been run.
+
 ## Reusable debug protocol
 
 iOSPlus10's USB path is CDC-ECM over a DWC3 controller, with an Ethernet link
@@ -144,6 +180,8 @@ above an MTU3 backend.
 
 References:
 
+* [USB-IF CDC class definitions](https://www.usb.org/document-library/class-definitions-communication-devices-12)
+* [Linux CDC-ECM gadget descriptors and request handling](https://github.com/torvalds/linux/blob/master/drivers/usb/gadget/function/f_ecm.c) (GPL-2.0 reference; no code copied)
 * [iOSPlus10 USB driver notes](https://github.com/akshaynexus/iOSPlus10/blob/main/patches/xnu/README-usb.md)
 * [iOSPlus10 USB network host setup](https://github.com/akshaynexus/iOSPlus10/blob/main/docs/usb-network.md)
 * [iOSPlus10 `usblog.sh`](https://github.com/akshaynexus/iOSPlus10/blob/main/scripts/debug/usblog.sh)
@@ -167,9 +205,10 @@ References:
    buffer alignment, cache coherency/maintenance, and whether the active IOMMU
    translates MTU3 accesses. Allocate and verify descriptor memory before
    starting QMU.
-3. Implement a minimal USB 2.0 device path: EP0 enumeration, one CDC-ECM
-   function, and QMU bulk/interrupt endpoints. Keep SuperSpeed disabled until
-   its PHY and link behavior are separately understood.
+3. Connect the descriptor and deferred-action layer to an EP0 PIO state
+   machine, then implement the USB 2.0 CDC-ECM bulk/interrupt endpoints through
+   QMU. Keep SuperSpeed disabled until its PHY and link behavior are separately
+   understood.
 4. Add Ethernet framing and the established host IP/UDP protocol. Capture
    early-console output on UDP 5140 and keep the UDP 5141 control server
    bounded and optional.

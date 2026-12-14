@@ -131,3 +131,14 @@ For both kernel exports, with `cpus=1` and with the cap removed, Unicorn execute
 The host fixture maps GICD and GICR at the DT-described physical ranges. Its synthetic GICR TYPER reports affinity zero and LAST for the boot CPU, and GICR WAKER starts awake. In the emulated RAM copy only, the harness replaces seven ICC CPU-interface MRS/MSR instructions in `pe_init_fiq` with NOPs because Unicorn cannot execute those registers. It checks startup through the kprintf marker, but this does not validate GIC interrupt delivery, redistributor wake sequencing, RWP behavior, timer interrupts, PSCI, or secondary CPU startup.
 
 The harness emulates the ARM `AT S1E1R` instruction by walking the final XNU tables and returning the resulting address. This is a software model, not hardware MMU enforcement or a device boot. Unicorn reports a generic maximum ARM64 CPU model. The run does not establish that the real loader can provide the tested memory window or that this kernel boots on cannong. Placement remains blocked because the fixture overlaps the possible CMA allocation window.
+
+### CDC-ECM descriptor and EP0 layer build
+
+The software-only CDC-ECM layer in `src/usb.rs` is included in the no_std MTU3 object. The incremental `make linux-build` linked its four exported C ABI entry points into both kernel exports. `make linux-check` accepted the stripped and unstripped Mach-O files, and `scripts/check-board.sh` confirmed the object symbols and absence of Rust runtime dependencies. No test target, phone, MTU3 register, or USB transfer was run for this milestone.
+
+| Local file under out/ | Bytes | SHA-256 for this build |
+| --- | ---: | --- |
+| cannong-kernel | 15751936 | b836f664d109a29e109aef931cfe3e3a21b6d294cdc99dc229be56d1f7c3f854 |
+| cannong-kernel.unstripped | 19724960 | 4c348b2031f6127174a4933d80c1282ab43af432b63c3171697a4d2cae4c68de |
+
+These are local development artifacts; keep them out of source control. The descriptor and setup decoder are not yet called by XNU EP0 code, and do not establish controller ownership or USB interoperability.

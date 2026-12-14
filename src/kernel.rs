@@ -55,6 +55,10 @@ fn inspect(data: &[u8]) -> Result<(u64, u64, u64), &'static str> {
         "_cannong_mtu3_dma_cache_sync",
         "_cannong_mtu3_qmu_prepare_gpd",
         "_cannong_mtu3_qmu_publish_gpd",
+        "_cannong_usb_device_descriptor",
+        "_cannong_usb_ecm_config_descriptor",
+        "_cannong_usb_ep0_handle",
+        "_cannong_usb_ep0_commit",
         "_cannong_scanout_valid",
     ] {
         let sym = image
