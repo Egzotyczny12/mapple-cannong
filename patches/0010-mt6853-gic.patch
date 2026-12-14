@@ -1,0 +1,89 @@
+--- a/iokit/Kernel/arm/MappleGIC.cpp
++++ b/iokit/Kernel/arm/MappleGIC.cpp
+@@ -24,7 +24,7 @@
+  */
+ #include <pexpert/arm64/board_config.h>
+ 
+-#if defined(MT6781)
++#if defined(MT6781) || defined(MT6853)
+ #include <IOKit/IOLib.h>
+ #include <IOKit/IOService.h>
+ #include <IOKit/IOPlatformExpert.h>
+@@ -32,6 +32,9 @@
+ #include <IOKit/IOInterrupts.h>
+ #include <IOKit/IODeviceTreeSupport.h>
+ #include <IOKit/IOMemoryDescriptor.h>
++#if defined(MT6853)
++#include <pexpert/pexpert.h>
++#endif
+ #include <machine/machine_routines.h>
+ 
+ extern "C" {
+@@ -102,6 +105,19 @@
+ bool
+ MappleGIC::start(IOService *provider)
+ {
++#if defined(MT6853)
++	/* This path can install the CPU's SPI dispatcher and change routing. Keep
++	 * it inert until the loader grants ownership and the developer opts in. */
++	uint32_t enabled = 0;
++	OSData *owned = OSDynamicCast(OSData, provider->getProperty("cannong-gic-owned"));
++	if (!PE_parse_boot_argn("mp_gic", &enabled, sizeof(enabled)) || enabled != 1 ||
++	    owned == NULL || owned->getLength() < sizeof(uint32_t) ||
++	    owned->getBytesNoCopy() == NULL ||
++	    *(const uint32_t *)owned->getBytesNoCopy() != 1) {
++		IOLog("GIC: MT6853 controller left untouched (ownership gate closed)\n");
++		return false;
++	}
++#endif
+ 	if (!IOInterruptController::start(provider)) {
+ 		return false;
+ 	}
+@@ -111,6 +127,17 @@
+ 		IOLog("GIC: cannot map the distributor\n");
+ 		return false;
+ 	}
++#if defined(MT6853)
++	if (fMap->getPhysicalAddress() != (IOPhysicalAddress)0x0c000000 ||
++	    fMap->getLength() < 0x40000) {
++		IOLog("GIC: refusing unexpected MT6853 distributor map pa=%llx len=%llx\n",
++		    (unsigned long long)fMap->getPhysicalAddress(),
++		    (unsigned long long)fMap->getLength());
++		fMap->release();
++		fMap = NULL;
++		return false;
++	}
++#endif
+ 	fGICD = (vm_offset_t)fMap->getVirtualAddress();
+ 
+ 	uint32_t typer = rd32(GICD_TYPER);
+@@ -338,4 +365,4 @@
+ {
+ 	wr32(GICD_ISENABLER(vectorNumber), 1u << (vectorNumber % 32));
+ }
+-#endif /* MT6781 */
++#endif /* MT6781 or MT6853 */
+--- a/iokit/KernelConfigTables.cpp
++++ b/iokit/KernelConfigTables.cpp
+@@ -36,6 +36,11 @@
+     "("
+ #if defined(ARM64_BOARD_CONFIG_MT6853)
+     "   {"
++    "     'IOClass'         = MappleGIC;"
++    "     'IOProviderClass' = IOPlatformDevice;"
++    "     'IONameMatch'     = 'arm,gic-v3';"
++    "   },"
++    "   {"
+     "     'IOClass'         = MTKEINT;"
+     "     'IOProviderClass' = IOPlatformDevice;"
+     "     'IONameMatch'     = 'mediatek,mt6853-pinctrl';"
+--- a/iokit/conf/files.arm64
++++ b/iokit/conf/files.arm64
+@@ -14,6 +14,7 @@
+ iokit/Kernel/arm/MappleKeyStore.cpp                               optional iokitcpp
+ iokit/Kernel/arm/MappleWatchdog.cpp                               optional iokitcpp
+ iokit/Kernel/arm/MappleAMFI.cpp                                   optional iokitcpp
++iokit/Kernel/arm/MappleGIC.cpp                                    optional iokitcpp
+ iokit/Kernel/arm/MappleSurface.cpp                                optional iokitcpp
+ iokit/Kernel/arm/MTKEINT.cpp                                      optional iokitcpp
+ iokit/Kernel/arm/hid/MappleHID.cpp                                optional iokitcpp

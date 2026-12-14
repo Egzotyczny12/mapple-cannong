@@ -97,28 +97,33 @@ download or reset sequencing needs separate evidence and review.
 The pinned MT6853 DT routes the pin controller's EINT output to GIC SPI 212;
 MT6853 exposes 128 AP EINT lines. Cannong patch `0009-mt6853-eint.patch`
 extends the common XNU `MTKEINT` controller to recognize the MT6853 node and
-line count, and includes the source in the ARM64 kernel build. Its MT6853 path
-returns before mapping or reading registers unless both `mp_eint=1` and a
-four-byte `cannong-eint-owned=1` property are present. No loader supplies that
-property or boot argument today. If enabled later, it also rejects mappings
-unless index 0 is exactly `0x1000b000` and at least 0x1000 bytes long.
+line count, and includes the source in the ARM64 kernel build. It returns
+before mapping or reading registers unless `mp_eint=1` and the provider has a
+four-byte `cannong-eint-owned=1` property. If enabled later, it accepts only
+memory index 0 at `0x1000b000` with at least 0x1000 bytes.
 
-This is an interrupt-controller implementation only; MT6853 GPIO and pinmux
-control are still absent. The driver also needs a working parent GIC interrupt
-controller before it can register its cascaded interrupt. The development
-profile currently excludes the common `MappleGIC` driver for this target, so
-the new EINT service cannot yet handle interrupts even if its ownership gate
-is opened. The loader must resolve the MT6853 pinctrl node's `reg_base_eint`
-phandle into the checked memory resource and provide the parent GIC SPI 212
-specifier. It must independently establish exclusive ownership before setting
-the property; the assertion itself is not proof of ownership. No EINT/GPIO
+Patch `0010-mt6853-gic.patch` adds the common `MappleGIC` driver and its
+MT6853 service match. It returns before mapping hardware or installing the
+SPI dispatcher unless `mp_gic=1` and the provider has a four-byte
+`cannong-gic-owned=1` property. It accepts only the GIC distributor at
+`0x0c000000` with at least 0x40000 bytes. These gates stay closed: the loader
+currently supplies neither property nor boot argument. The loader must
+independently establish exclusive ownership before setting either property;
+the assertions themselves are not proof of ownership.
+
+This adds the gated interrupt-controller path only; MT6853 GPIO and pinmux
+control are still absent. To use the touch interrupt, the loader must resolve
+the pinctrl node's `reg_base_eint` phandle into EINT memory index 0, provide
+the parent GIC SPI 212 specifier, and preserve the GIC distributor resource.
+The pinned Linux DT has a GIC `reg` tuple at `0x0c000000` and size 0x40000;
+the live recovery `apirq` node has no `interrupts` property. No EINT/GPIO
 interrupt has been delivered on the phone.
 
-The 2026-12-14 `make linux-build` compiled `MTKEINT.cpo` and linked its
-`MTKEINT::start` and interrupt-handler symbols into the unstripped ARM64
-kernel. SHA-256: `9d2454f9418c40e8ba109c5aaffb6ada99720536990882aa5ce5ca287e498e55`.
-This verifies compilation and linkage only; it does not exercise the closed
-gate or prove that the MT6853 provider, mapping, or parent interrupt works.
+The 2026-12-14 `make linux-build` compiled and linked both `MappleGIC` and
+`MTKEINT` into the unstripped ARM64 kernel. SHA-256:
+`41abc643c11f73d7014db852c5affa6a4de28ccbdc8d278976ecd60d5b1beccd`.
+This verifies compilation and linkage only; it does not exercise either gate
+or prove that the provider, mappings, or parent interrupt work.
 
 The live recovery tree exposes `mediatek,apirq` at `0x1000b000` and generic
 `mediatek,gpio`; the pinned MT6853 DT uses `mediatek,mt6853-pinctrl` for both
@@ -127,7 +132,7 @@ function 2, but the live cannong DT and LK handoff do not prove those muxes are
 set when XNU starts. The touch service must wait until EINT, GPIO/pinmux, SPI4,
 and the parent GIC are all integrated and the handoff contract is captured.
 
-Sources: [MT6853 controller nodes and interrupt route](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/arch/arm64/boot/dts/mediatek/mt6853.dts#L739-L779), [EINT line count](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/pinctrl/mediatek/pinctrl-mt6853.c#L1207-L1212), [SPI4 pin functions](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/pinctrl/mediatek/pinctrl-mtk-mt6853.h#L163-L180), and [MT6781-only XNU controller guards](https://github.com/open-mapple/xnu_kernel_mediatek_common/blob/9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c/iokit/Kernel/arm/MTKEINT.cpp#L1-L4).
+Sources: [MT6853 GIC node and distributor range](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/arch/arm64/boot/dts/mediatek/mt6853.dts#L515-L526), [MT6853 controller nodes and interrupt route](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/arch/arm64/boot/dts/mediatek/mt6853.dts#L739-L779), [EINT line count](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/pinctrl/mediatek/pinctrl-mt6853.c#L1207-L1212), [SPI4 pin functions](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/pinctrl/mediatek/pinctrl-mtk-mt6853.h#L163-L180), and the [pinned XNU GIC/EINT sources](https://github.com/open-mapple/xnu_kernel_mediatek_common/tree/9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c/iokit/Kernel/arm).
 
 The register offsets and write semantics were checked against Linux's
 [MTK EINT driver](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/pinctrl/mediatek/mtk-eint.c)
