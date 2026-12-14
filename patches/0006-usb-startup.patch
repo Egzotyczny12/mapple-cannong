@@ -1,0 +1,52 @@
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -336,6 +336,39 @@
+  */
+ 
+ #if defined(MT6853)
++#if DEVELOPMENT || DEBUG
++extern int cannong_mtu3_probe(uint32_t, uint32_t, uintptr_t (*)(uint64_t, size_t));
++
++static uintptr_t
++cannong_device_page(uint64_t physical, size_t length)
++{
++	return ml_io_map_with_prot(physical, length, VM_PROT_READ);
++}
++
++static void
++cannong_usb_startup(void)
++{
++	uint32_t mode = 0;
++	uint32_t const *owned = NULL;
++	unsigned int length = 0;
++	DTEntry chosen;
++
++	if (!PE_parse_boot_argn("mp_usblink", &mode, sizeof(mode)) || mode != 1) {
++		return;
++	}
++	if (SecureDTLookupEntry(NULL, "/chosen", &chosen) != kSuccess ||
++	    SecureDTGetProperty(chosen, "cannong-usb-powered-owned", (void const **)&owned, &length) != kSuccess ||
++	    length != sizeof(*owned) || owned == NULL || *owned != 1) {
++		early_console_mark(21, "MTU3 skipped: no powered handoff");
++		return;
++	}
++	early_console_mark(21, "MTU3 sampling");
++	int status = cannong_mtu3_probe(mode, *owned, cannong_device_page);
++	early_console_mark(22, status < 0 ? "MTU3 sample refused" : "MTU3 sample complete");
++	kprintf("MTU3 status %d\n", status);
++}
++#endif
++
+ static void
+ cannong_print_char(char c)
+ {
+@@ -550,6 +583,9 @@
+ 	kernel_startup_initialize_upto(STARTUP_SUB_KPRINTF);
+ 	kprintf("kprintf initialized\n");
+ 	early_console_mark(20, "kprintf startup complete");
++#if defined(MT6853) && (DEVELOPMENT || DEBUG)
++	cannong_usb_startup();
++#endif
+ 	if (serial_exists) {
+ 		early_console_disable();
+ #if defined(MT6853)

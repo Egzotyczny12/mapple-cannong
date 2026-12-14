@@ -80,6 +80,8 @@ args=(PLATFORM=MacOSX FAKEROOT_DIR="$work/sdk" ARCH_CONFIGS=ARM64 MACHINE_CONFIG
 case $1 in
 check)
     cd macos-obj/DEVELOPMENT_ARM64_MT6853
+    llvm-nm osfmk/DEVELOPMENT/arm_init.o | grep " U _cannong_mtu3_probe$"
+    llvm-nm osfmk/DEVELOPMENT/arm_init.o | grep " U _ml_io_map_with_prot$"
     # Match the caller and provider in objects produced by XNU's own make rules.
     for pair in osfmk/arm_init:osfmk/early_console:cannong_console_replay \
                 osfmk/model_dep:osfmk/early_console:cannong_console_replay \

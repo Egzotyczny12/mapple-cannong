@@ -229,3 +229,69 @@ fn panic_status_is_cached() {
     assert_eq!(cannong_mtu3_last(), 3);
     assert_eq!(original, regs.0);
 }
+
+fn map_owned(
+    mode: u32,
+    owned: u32,
+    mut map: impl FnMut(u64, usize) -> usize,
+) -> Result<[Mapping; 3], i32> {
+    if mode != 1 || owned != 1 {
+        return Err(-11);
+    }
+    let mut get = |physical| {
+        let mapping = Mapping {
+            physical,
+            length: PAGE,
+            page: map(physical, PAGE) as *const u8,
+        };
+        if mapping.matches(physical) {
+            Ok(mapping)
+        } else {
+            Err(-6)
+        }
+    };
+    Ok([get(INFRA_PAGE)?, get(PLL_PAGE)?, get(USB_PA)?])
+}
+
+/// One-shot boot CPU diagnostic. The caller must enforce the loader handoff.
+///
+/// # Safety
+/// An ownership value of one requires a live, exclusively assigned peripheral
+/// with power and PHY held on. The mapper must return uncached device pages.
+#[no_mangle]
+pub unsafe extern "C" fn cannong_mtu3_probe(
+    mode: u32,
+    owned: u32,
+    mapper: Option<extern "C" fn(u64, usize) -> usize>,
+) -> i32 {
+    let Some(mapper) = mapper else { return -1 };
+    match map_owned(mode, owned, |pa, len| mapper(pa, len)) {
+        Ok([infra, pll, usb]) => unsafe { cannong_mtu3_mapped(infra, pll, usb) },
+        Err(code) => code,
+    }
+}
+
+#[test]
+fn boot_mapping_requires_both_inputs() {
+    for (mode, owned) in [(0, 0), (0, 1), (1, 0), (2, 1), (1, 2)] {
+        assert!(matches!(
+            map_owned(mode, owned, |_, _| panic!("unexpected mapping")),
+            Err(-11)
+        ));
+    }
+    let mut calls = Vec::new();
+    assert!(matches!(
+        map_owned(1, 1, |pa, size| {
+            calls.push((pa, size));
+            if pa == PLL_PAGE {
+                0
+            } else {
+                PAGE
+            }
+        }),
+        Err(-6)
+    ));
+    assert_eq!(calls, [(INFRA_PAGE, PAGE), (PLL_PAGE, PAGE)]);
+    let pages = map_owned(1, 1, |pa, _| pa as usize).unwrap();
+    assert_eq!(pages.map(|p| p.physical), [INFRA_PAGE, PLL_PAGE, USB_PA]);
+}
