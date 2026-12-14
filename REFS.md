@@ -55,6 +55,28 @@ recognizes ID `0x87 0x2b`. The [sysfs show function](https://github.com/xiaomi-m
 prints cached probe data; it performs no SPI transfer when read. This confirms
 the live controller ID and FTS8719 driver family; no further silicon revision
 is exposed.
+
+The read-only recovery device tree identifies SPI4 at `0x11018000`, compatible
+with `mediatek,mt6765-spi`, using GIC SPI 163 level-high and the three clocks
+`parent-clk`, `sel-clk`, and `spi-clk`. The `spi4.0` child is `xiaomi,spi-for-tp`
+on chip-select 0 with a 9 MHz maximum. The live `ts_focal` node reports
+`focaltech,fts`, coordinates `(0,0)` through `(1080,2340)`, and ten contacts.
+Its GPIO specifiers resolve to local pin 14 for IRQ and pin 15 for reset;
+Linux reports them as GPIO 314/315 and IRQ 40, with EINT 14 assigned to
+`fts_ts`. These were read from the live recovery tree/sysfs and were not saved
+as a device-tree or vendor-file copy. The pinned Linux driver requests a
+falling-edge, one-shot IRQ.
+
+For FTS8719, the pinned Linux transport reads through data package `0x3f`.
+Its transfer buffers reserve a four-byte prefix, but the bus clocks the initial
+package byte, waits 30 μs with chip-select held, then clocks a 62-byte response
+plus a two-byte CRC. It leaves 150 μs between chip-select assertions. The
+driver's `crckermit` variant uses reflected polynomial `0x8408`, initial value
+`0xffff`, and no final xor. The 62 response bytes follow the buffer's initial `0x01`
+marker and form the remaining bytes of the 63-byte report passed to the pure
+decoder. Validate transport status and CRC before calling the decoder.
+Sources: [SPI transfer and CRC](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/input/touchscreen/fts8719/focaltech_spi.c#L43-L150), [FTS8719 report read](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/input/touchscreen/fts8719/focaltech_core.c#L619-L717), [IRQ mode](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/input/touchscreen/fts8719/focaltech_core.c#L759-L770), and [MT6853 SPI4 node](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/arch/arm64/boot/dts/mediatek/mt6853.dts#L5655-L5664).
+
 Recovery I2C enumeration also exposes `aw87519_pa` at `6-0058` and
 `aw87359_pa` at `6-0059`. The pinned Linux [MT6853/MT6359 machine driver](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/sound/soc/mediatek/mt6853/mt6853-mt6359.c)
 uses those amp families. The [MT6853 device tree](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/arch/arm64/boot/dts/mediatek/mt6853.dts#L2901-L2916)

@@ -73,3 +73,28 @@ The pure Rust FTS8719-family report decoder is compiled into the development ker
 The C header ABI is guarded by compile-time size and offset assertions, and the no-std Rust object build checks that the exported symbol has no Rust runtime dependency. The full XNU development build linked that symbol, but no phone boot or touch report was observed. Touch operation remains unverified.
 
 Source: [pinned FocalTech read/parse path](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/input/touchscreen/fts8719/focaltech_core.c#L619-L717), [report layout constants](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/input/touchscreen/fts8719/focaltech_core.h#L73-L95).
+
+The next driver can reuse the common kernel's `MappleHIDTouch` event service:
+an FTS I/O Kit driver can decode a validated report and send each contact's
+down/move/up state through `touch(finger, down, x, y)`. The existing
+`ILI7807S.cpp` uses the same service with a different chip protocol and GPIO
+transport; its report handling and firmware commands do not apply to FTS8719.
+`MappleHIDTouch` currently normalizes around 1080 × 2400. Cannong's live panel
+is 1080 × 2340, so make the panel geometry configurable before emitting
+coordinates to iOS.
+
+The live read-only recovery tree reports FTS IRQ on GPIO 14 / MT EINT 14 and
+reset on GPIO 15. The pinned Linux FTS driver uses a falling-edge one-shot IRQ.
+The controller is SPI4 at `0x11018000`; its touch child uses chip-select 0,
+9 MHz maximum, and a 30 μs delay after the first transfer byte. A complete
+read validates the two-byte trailer using FocalTech's `crckermit` variant
+(reflected polynomial `0x8408`, initial `0xffff`, no final xor) before decoding its 63-byte
+report buffer. This port has not mapped SPI4, GPIO or EINT in XNU, sent an SPI
+transaction, reset the controller, or delivered a HID event. The first
+hardware integration must only read the already-running controller; firmware
+download or reset sequencing needs separate evidence and review.
+
+XNU service references at the pinned base revision:
+[MappleHIDTouch API](https://github.com/open-mapple/xnu_kernel_mediatek_common/blob/9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c/iokit/Kernel/arm/hid/MappleHIDTouch.h),
+[digitizer event path](https://github.com/open-mapple/xnu_kernel_mediatek_common/blob/9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c/iokit/Kernel/arm/hid/MappleHID.cpp#L399-L508),
+[different ILI7807S driver](https://github.com/open-mapple/xnu_kernel_mediatek_common/blob/9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c/iokit/Kernel/arm/hid/ILI7807S.cpp).
