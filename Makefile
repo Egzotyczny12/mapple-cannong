@@ -8,3 +8,13 @@ check-console:
 
 kernel:
 	./scripts/kernel.sh kernel
+
+.PHONY: linux-prepare linux-headers linux-build linux-check
+linux-prepare:
+	./scripts/linux-kernel.sh prepare
+linux-headers:
+	./scripts/linux-kernel.sh headers
+linux-build:
+	./scripts/linux-kernel.sh build
+linux-check:
+	./scripts/linux-kernel.sh check

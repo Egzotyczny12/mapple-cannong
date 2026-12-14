@@ -52,10 +52,11 @@ echo "MT6853 ARM64 console and host tests passed"
 cd "$stage"
 if [ "${1:-check}" = kernel ]; then
     if [ "$(uname -s)" != Darwin ] || ! command -v xcrun >/dev/null; then
-        echo 'Open Mapple kernel link requires macOS, Xcode 15.4 (iig) and KDK 13.5 22G74. Console object only.' >&2
+        echo 'Open Mapple kernel link requires macOS, Xcode with iig and KDK 13.5 22G74. Console object only.' >&2
         exit 1
     fi
     unset KERNEL
+    export IPSW="$stage/unused-kernel-only"
     export ARCH_STRING_FOR_CURRENT_MACHINE_CONFIG=arm64
     if ! mka kernel; then
         log="$OUT/obj/kernel/build.log"
@@ -67,8 +68,6 @@ if [ "${1:-check}" = kernel ]; then
     fi
     test -s "$OUT/kernel"
     test "$(xcrun lipo -archs "$OUT/kernel")" = arm64
-    xcrun nm "$OUT/kernel" > "$stage/symbols"
-    grep -E ' T _early_console_mark$' "$stage/symbols"
-    grep -E ' T _cannong_console_replay$' "$stage/symbols"
+    (cd "$root" && cargo run --locked -- kernel-check "$OUT/kernel")
     cp "$OUT/kernel" "$root/out/cannong-kernel"
 fi

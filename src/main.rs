@@ -1,4 +1,5 @@
 //! Host-only dispatcher. Upstream commands own all protocol and format handling.
+mod kernel;
 mod memory;
 #[cfg(test)]
 mod mtu3;
@@ -33,6 +34,8 @@ struct Forward {
 
 #[derive(Subcommand)]
 enum Action {
+    /// Check the linked MT6853 development kernel and console symbols.
+    KernelCheck { path: std::path::PathBuf },
     /// Audit local cannong recovery evidence without selecting load addresses.
     Memory { evidence: std::path::PathBuf },
     /// Pass capture or decode arguments to the selected backend.
@@ -64,6 +67,7 @@ fn route(cli: Cli) -> Result<Command, &'static str> {
         _ => "oneios-tool",
     });
     match (cli.boot, cli.action) {
+        (_, KernelCheck { .. }) => return Err("kernel check is local"),
         (_, Memory { .. }) => return Err("memory audit is local"),
         (Native, BootLog(f)) => cmd.arg("bootlog").args(f.args),
         (Hosted, BootLog(f)) => cmd.args(["phone", "log"]).args(f.args),
@@ -169,6 +173,9 @@ fn fetch_panic(boot: Boot, symbols: &Forward, preview: bool) -> std::io::Result<
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    if let Action::KernelCheck { path } = &cli.action {
+        return kernel::run(path);
+    }
     if let Action::Memory { evidence } = &cli.action {
         return memory::run(evidence);
     }

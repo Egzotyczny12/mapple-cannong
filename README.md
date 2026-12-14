@@ -37,6 +37,6 @@ Place the two [pinned repositories](REFS.md) in a sibling directory named `port-
 
 - `make check-console` selects `mapple_cannong-userdebug`, builds the patched early console with Clang and runs the host harness. Requires Clang, Git, Bash, Make and LLVM nm or macOS nm.
 - `make check` also runs Cargo tests and the board checks above.
-- `make kernel` requests only the upstream development kernel. It requires macOS, Xcode 15.4 with iig, KDK 13.5 (22G74) and network access to the build helper. A successful link would produce `out/cannong-kernel`. This link has not been verified.
+- `make kernel` requests only the upstream development kernel. It uses macOS, Xcode with iig, KDK 13.5 (22G74) and network access to the build helper. See [build environments](BUILD.md) for the Darwin job and Linux cross-build.
 
 The tested `out/cannong-console.o` is a relocatable ARM64 object. No image, installer or USB transfer is part of these targets.
