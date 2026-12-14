@@ -73,3 +73,16 @@ The payload test also requires a host C compiler and Device Tree Compiler (dtc o
 The high-memory test now uses the pinned mkadt node helpers and serializer. It models eight observed affinities with only CPU0 running, the 13 MHz FDT timebase, the two GIC register regions relative to arm-io, and virtual timer INTID 27. The homogeneous scheduler cluster remains an assumption. The node paths and widths follow pexpert/arm/pe_fiq.c and pexpert/arm/pe_init.c in the pinned common XNU tree.
 
 The 992 MiB fixture now assigns 991 MiB to XNU and reserves the final 1 MiB for /pram. The test decodes the ADT from both payloads and checks that the panic buffer begins exactly at the end of managed memory. This is a volatile panic buffer description only. Persistence, retrieval, timer delivery, a live memory grant, and hardware initialization remain untested. The subset omits peripheral nodes, userland identity and live boot data.
+
+### Decode a local panic capture
+
+For a complete 1 MiB raw /pram capture from the matching development build, run locally with the matching kernel and symbols. Use the actual slide if the loader relocates the kernel.
+
+```bash
+set -o pipefail
+cannongctl pram out/capture.pram | cannongctl panic --index out/ksym --kc out/cannong-kernel --kernel out/cannong-kernel.unstripped --xnu -
+```
+
+The decoder accepts the packed v4 embedded_panic_header from osfmk/kern/debug.h (161 bytes in the MT6853 pe_init.o DWARF). It checks the full-region CRC from byte eight, rejects incoherent or malformed text and emits only the primary UTF-8 panic log. Keep captures and symbolized output private. An interrupted write may fail validation. This command cannot read phone memory or recover data after a reset.
+
+A synthetic host capture with an independently computed zlib CRC resolved the caller to _start in the Linux development build. Device capture and persistence remain unverified.

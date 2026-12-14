@@ -14,3 +14,5 @@ TRACKER_QUEUE.md
 *.ipsw
 *.kc
 *.macho
+
+*.pram

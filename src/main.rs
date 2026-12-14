@@ -3,6 +3,7 @@ mod kernel;
 mod memory;
 #[cfg(test)]
 mod mtu3;
+mod pram;
 use clap::{Parser, Subcommand, ValueEnum};
 use std::{
     ffi::OsString,
@@ -34,6 +35,8 @@ struct Forward {
 
 #[derive(Subcommand)]
 enum Action {
+    /// Extract primary XNU panic text from a local 1 MiB PRAM capture.
+    Pram { path: std::path::PathBuf },
     /// Check the linked MT6853 development kernel and console symbols.
     KernelCheck { path: std::path::PathBuf },
     /// Audit local cannong recovery evidence without selecting load addresses.
@@ -67,6 +70,7 @@ fn route(cli: Cli) -> Result<Command, &'static str> {
         _ => "oneios-tool",
     });
     match (cli.boot, cli.action) {
+        (_, Pram { .. }) => return Err("PRAM decoding is local"),
         (_, KernelCheck { .. }) => return Err("kernel check is local"),
         (_, Memory { .. }) => return Err("memory audit is local"),
         (Native, BootLog(f)) => cmd.arg("bootlog").args(f.args),
@@ -173,6 +177,9 @@ fn fetch_panic(boot: Boot, symbols: &Forward, preview: bool) -> std::io::Result<
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    if let Action::Pram { path } = &cli.action {
+        return pram::run(path);
+    }
     if let Action::KernelCheck { path } = &cli.action {
         return kernel::run(path);
     }

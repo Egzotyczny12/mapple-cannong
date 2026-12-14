@@ -1,3 +1,5 @@
 Open Mapple: the manifest.
 
 MIT (LICENSE). Each repository it names has its own NOTICE.
+
+Host panic CRC verification uses crc32fast (MIT OR Apache-2.0) by the crc32fast contributors, https://crates.io/crates/crc32fast.
