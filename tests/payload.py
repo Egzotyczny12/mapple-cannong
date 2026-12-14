@@ -259,6 +259,66 @@ def check_board(blob, phys, size, limit):
     assert [n.name for n in cpus if n.prop("state") == b"running\0"] == ["cpu0"]
 
 
+def emulate(shim, data, tree, rd, dtb):
+    """Run loader_boot in isolated ARM64 RAM. Stop before the first XNU instruction."""
+    import shutil
+    sys.path.insert(0, str(Path("out/host-deps").resolve()))
+    from unicorn import Uc, UC_ARCH_ARM64, UC_MODE_ARM, UC_PROT_READ
+    from unicorn.arm64_const import UC_ARM64_REG_X0, UC_ARM64_REG_SP, UC_ARM64_REG_PC
+    elf = shim / "headless.elf"
+    if not elf.exists():
+        subprocess.run(["git", "apply", str(Path("loader/headless.patch").resolve())],
+                       cwd=shim, check=True)
+        for src in ("loader.c", "identity.c", "fdt.c"):
+            subprocess.run(["clang", "--target=aarch64-none-elf", "-O2", "-ffreestanding",
+                            "-fno-pic", "-mgeneral-regs-only", "-mstrict-align",
+                            "-fno-stack-protector", "-DCANNONG_HEADLESS", "-c", src],
+                           cwd=shim, check=True)
+        subprocess.run(["ld.lld", "-T", "shim.ld", "-e", "loader_boot", "--build-id=none",
+                        "loader.o", "identity.o", "fdt.o", "-o", elf], cwd=shim, check=True)
+        subprocess.run(["llvm-objcopy", "-O", "binary", elf, shim / "headless.raw"], check=True)
+    symbols = subprocess.check_output(["llvm-nm", "--defined-only", elf], text=True)
+    addr = {name: int(value, 16) for value, _, name in
+            (line.split() for line in symbols.splitlines())}
+    code = (shim / "headless.raw").read_bytes()
+    virt, pc, off, length, end, phys, size = struct.unpack_from("<7Q", data, 16)
+    entry, adt_pa = phys + pc - virt, phys + end - virt
+    args = (adt_pa + length + 16383) & ~16383
+    assert args + 16384 <= phys + size
+    machine = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
+    machine.mem_map(lo, addr["_end"])
+    machine.mem_write(lo, code)
+    source = f"""/dts-v1/; / {{ chosen {{
+        linux,initrd-start = <{rd}>;
+        linux,initrd-end = <{rd+len(data)}>;
+    }}; }};"""
+    raw = subprocess.check_output([shutil.which("dtc") or "out/dtc/usr/bin/dtc",
+                                   "-I", "dts", "-O", "dtb"], input=source.encode())
+    for where, content in [(dtb,raw),(rd,data)]:
+        machine.mem_map(where, (len(content)+4095)&~4095, UC_PROT_READ)
+        machine.mem_write(where, content)
+    machine.mem_map(phys, args + 16384 - phys)
+    # Poison the destination so skipped BSS and boot_args clearing are observable.
+    machine.mem_write(phys, b"\xa5" * (args + 16384 - phys))
+    machine.reg_write(UC_ARM64_REG_SP, lo + addr["_stack_top"])
+    machine.reg_write(UC_ARM64_REG_X0, dtb)
+    machine.emu_start(lo + addr["loader_boot"], entry, timeout=10000000)
+    assert machine.reg_read(UC_ARM64_REG_PC) == entry
+    assert machine.reg_read(UC_ARM64_REG_X0) == args
+    ba = machine.mem_read(args, 736)
+    assert struct.unpack_from("<HH",ba) == (2,2)
+    assert struct.unpack_from("<4Q",ba,8) == (virt,phys,size,args+16384)
+    assert ba[40:88] == bytes(48)
+    assert struct.unpack_from("<QI",ba,96) == (end,length)
+    assert ba[108:716] == data[72:680]
+    assert struct.unpack_from("<Q",ba,728) == (size,)
+    assert machine.mem_read(adt_pa,length) == tree.read_bytes()
+    for i in range(struct.unpack_from("<I",data,12)[0]):
+        va, span, pos, n = struct.unpack_from("<4Q", data, 0x2a8 + 32*i)
+        assert machine.mem_read(phys+va-virt,span) == data[pos:pos+n]+bytes(span-n)
+    print("ARM64 loader reached XNU entry with verified x0, segments, ADT and headless boot args")
+
+
 def check_high_window(kernel, tree):
     # Realme 8i adt.py at 24708959dce68bd823aa645d5a5d2395a887e506.
     spaced_start, limit = 0xc0000000, 0x13e000000
@@ -296,6 +356,8 @@ def check_high_window(kernel, tree):
     for i in range(count):
         va, span = struct.unpack_from("<2Q", data, 0x2a8 + 32*i)
         assert virt <= va < va + span <= end
+    if "--emulate" in sys.argv:
+        emulate(tree.parent / "shim", data, tree, rd["base"], blocks["dtb_kernel_addr_mb"]["base"])
     print(f"{kernel}: {(limit-start) >> 20} MiB ({size >> 20} managed + 1 panic) avoids fixed blocks "
           "and ramdisk but overlaps possible CMA allocation. Placement blocked.")
 

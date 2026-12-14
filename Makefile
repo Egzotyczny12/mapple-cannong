@@ -22,3 +22,7 @@ linux-check:
 .PHONY: check-payload
 check-payload:
 	python3 -IB tests/payload.py
+
+.PHONY: check-handoff
+check-handoff:
+	python3 -IB tests/payload.py --emulate

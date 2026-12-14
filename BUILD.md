@@ -100,3 +100,9 @@ Patch 0005 and scripts/mtu3-object.sh require the aarch64-apple-darwin Rust targ
 Only a future driver with a verified powered mapping should supply the reader. No hardware sampling occurs today. The first panic reports "MTU3: not sampled" until a reader supplies a sample. The panic path performs an atomic load without controller access. A sampled result is the last speed field or a negative diagnostic as described in src/mtu3.rs. This does not implement a USB gadget or UDP transport.
 
 The Linux build with patch 0005 produced SHA-256 7eb9ef90421ae23d1d85d782701b6187c6340cc8de94b5a72712c4f95fabd7a2 for the development kernel and e2053b4fa3e6ba264df6a0c1d15ab4f9ecf8c6aa221c0e7c01ac73330de19a45 for the unstripped copy. Earlier hashes above refer to prior revisions.
+
+### ARM64 loader execution
+
+Run `python3 -m pip install --target out/host-deps --only-binary=:all: unicorn==2.1.4` then `make check-handoff` with the check-payload prerequisites and llvm-objcopy. The Unicorn emulator runs only on the host. The test applies loader/headless.patch to the pinned Open Mapple shim (ios-viva by dipa-studio, MIT, see loader/LICENSE). It compiles loader_boot, identity and FDT handling without the MT6781 boot record, hardware console or inherited framebuffer. The input is a locally generated, trusted payload. This shim has no general validation for arbitrary input.
+
+Both Linux development exports reached the first XNU instruction address in ARM64 emulation. The test stops before executing that instruction. It supplies a stack and synthetic chosen node, maps the payload and FDT read-only, and prefills the destination with 0xa5. It compares all copied segments and zero-fill, the ADT, x0, boot argument version, memory layout, virtual device tree pointer, command line and zeroed video fields. The test neither runs LK nor establishes physical ownership, cache state, exception level, peripheral behavior or a successful XNU boot.
