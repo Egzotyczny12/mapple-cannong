@@ -24,3 +24,5 @@ All GitHub entries below use main unless labelled otherwise. These are reference
 6. Identify the exact wireless chip and amplifier before adapting Wi-Fi or audio. Test battery, thermal, radio and camera independently. No iOS subsystem has been proven on this phone.
 
 Tracker CLI reviewed 2026-12-14, SHA-256 b8bbadf540c1beeea875c1c20c8d9c6f7fd8af3d1e9877e8c418069bbe785456.
+
+- [open-mapple/mapple_build](https://github.com/open-mapple/mapple_build/tree/33366bc83038e7c2edb37cd669444f9345259cbd) — main 33366bc83038e7c2edb37cd669444f9345259cbd, MIT. The kernel target uses envsetup.sh and core/mka.sh.

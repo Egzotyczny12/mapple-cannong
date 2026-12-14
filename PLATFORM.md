@@ -4,7 +4,7 @@
 
 The local recovery observation for MT6853T records PSCI SMC, GICv3 and timer PPIs 13, 14, 11, 10. The third tuple gives the virtual timer INTID 16 + 11 = 27. The reported 13 MHz still needs comparison with CNTFRQ_EL0 at entry. The MT6853 patch shares Open Mapple's CPU configuration and Group 1 IRQ dispatch, selects 27 and rejects a conflicting timer property. It keeps the MT6781 device drivers disabled. The eight-core single scheduler cluster is an upstream assumption. Secondary CPU startup, redistributor stride and interrupt delivery remain untested.
 
-The patch applies to Open Mapple xnu_kernel_mediatek_common revision 9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c. Changes to Apple XNU files follow APSL 2.0. Preserve upstream APPLE_LICENSE, NOTICE and the MIT notices of dipa-studio and other contributors. The patch changes board selection, timer selection and IRQ dispatch. The manifest does not yet select a cannong kernel target.
+The patch applies to Open Mapple xnu_kernel_mediatek_common revision 9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c. Changes to Apple XNU files follow APSL 2.0. Preserve upstream APPLE_LICENSE, NOTICE and the MIT notices of dipa-studio and other contributors. The patch changes board selection, timer selection and IRQ dispatch. The separate Makefile target selects cannong in an isolated kernel tree.
 
 ## Recovery memory
 
@@ -17,3 +17,13 @@ Before a boot image can use a load window, capture the loader's actual memory an
 Read-only Android inspection resolved musb-hdrc to the platform device 11201000.mtu3_0 and its driver mtu3_phone. The diagnostic uses register definitions from drivers/usb/mtu3/mtu3_hw_regs.h at the Linux revision in REFS.md as a hardware reference only. The caller must establish clock and mapping ownership first. The reader ABI takes two unsigned 32-bit arguments (bank, byte offset) and returns a signed 64-bit value, negative on failure. Bank 0 is IPPC and bank 1 is the device MAC. The probe checks power, reset and VBUS before requesting the raw speed field. No callback is installed on hardware. No MMIO or USB packet was sent by this diagnostic.
 
 The next integration needs an MT6853 platform mapping callback, a kernel build target and a transport compatible with the host logger. Validate against an independent early console before relying on USB panic capture. No persistent log writes are enabled.
+
+## Kernel target and early console
+
+Patch 0002 adds MT6853 to the XNU machine list and selects ARMv8.2-A with plain arm64. It removes missing MT6781 overlay units from the dedicated build and shares the staged library include rules. Apply it only to the cannong build. The device configuration declares an LK chain for upstream product selection. The kernel target never invokes the loader. Neither an LK handoff nor the suggested command line has been validated.
+
+The boot CPU records up to 2047 bytes of numbered XNU stage labels in initialized kernel data beginning at arm_init. Labels are copied so no temporary pointer survives a translation-table change. Serial initialization followed by kprintf startup triggers replay if serial initialization succeeded. A hang before replay leaves only volatile memory. There is no persistent panic log or functioning USB transport yet.
+
+The framebuffer path requires a future loader to verify exclusive scanout ownership before supplying a 32-bit `cannong-scanout-owned` value of 1 in the mapple-fbcon node. This assertion alone cannot establish ownership. The kernel also checks boot-video agreement, zero offset and rotation, 1080 × 2340 geometry, 32-bit depth, stride, 16 KiB alignment, and a single rounded frame inside the DRAM extent. No producer sets this property yet. No physical framebuffer address is compiled into the cannong console.
+
+On Linux, the upstream product selector and ARM64 Mach-O console compilation succeeded. The standalone host harness exercised replay, copied labels, disabled output, buffer saturation and geometry rejection. Neither the complete kernel nor the serial and framebuffer integration ran on the phone.

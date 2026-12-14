@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
-kernel=${1:-../port-references/xnu_kernel_mediatek_common}
+kernel=${1:-${CANNONG_REFS:-../port-references}/xnu_kernel_mediatek_common}
 rev=9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT

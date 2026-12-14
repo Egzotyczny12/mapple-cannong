@@ -1,7 +1,7 @@
 # Open Mapple for Redmi Note 9T (cannong)
 
 [Tracker page](https://hackios.appaiproxy.com/device/redmi-note-9t)
-Research fork for MT6853. No bootable cannong image exists here. The XML manifests still select upstream boards. Do not install their images on this phone. Unlocking or writing userdata can erase Android data.
+Research fork for MT6853. No bootable cannong image exists here. Use the Makefile for the cannong kernel target. The XML manifests still select upstream boards. Do not install their images on this phone. Unlocking or writing userdata can erase Android data.
 
 See [hardware evidence, pinned references and plan](REFS.md) and [upstream instructions for other phones](UPSTREAM.md).
 
@@ -30,3 +30,13 @@ Native panic fetch examines the decoded slots and selects the highest boot numbe
 Run `rustup target add aarch64-apple-ios`, then `scripts/check-board.sh /path/to/xnu_kernel_mediatek_common` with Clang, LLVM tools, Git and patch installed. Use the common kernel revision in [REFS.md](REFS.md). The script works in a temporary directory. It applies the patch to an archive and compiles board-header probes and the Rust USB diagnostic. It does not compile the whole XNU kernel.
 
 Run `cargo test --locked` for host checks. Run `cargo run --locked -- memory /path/to/evidence.json` against the local recovery observation described in [the platform notes](PLATFORM.md). A recognized snapshot returns 2 because it cannot establish a safe load window.
+
+## Kernel development
+
+Place the two [pinned repositories](REFS.md) in a sibling directory named `port-references` as `mapple_build` and `xnu_kernel_mediatek_common`. To use another directory set `CANNONG_REFS` to an absolute path. Git must have both commits locally. The script stages their Git archives in a temporary tree and applies the patches there.
+
+- `make check-console` selects `mapple_cannong-userdebug`, builds the patched early console with Clang and runs the host harness. Requires Clang, Git, Bash, Make and LLVM nm or macOS nm.
+- `make check` also runs Cargo tests and the board checks above.
+- `make kernel` requests only the upstream development kernel. It requires macOS, Xcode 15.4 with iig, KDK 13.5 (22G74) and network access to the build helper. A successful link would produce `out/cannong-kernel`. This link has not been verified.
+
+The tested `out/cannong-console.o` is a relocatable ARM64 object. No image, installer or USB transfer is part of these targets.
