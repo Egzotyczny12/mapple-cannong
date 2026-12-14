@@ -27,6 +27,51 @@ fn union(mut spans: Vec<Range>) -> Vec<Range> {
     }
     result
 }
+// Count aligned placements independently. A count of one is conditional on
+// the request being honored and all observed exclusions staying occupied.
+fn candidates(request: &Value, excluded: &[Range]) -> Result<u64, &'static str> {
+    let size = request["size"]
+        .as_u64()
+        .filter(|n| *n > 0)
+        .ok_or("invalid dynamic size")?;
+    let align = request["alignment"]
+        .as_u64()
+        .filter(|n| n.is_power_of_two())
+        .ok_or("invalid alignment")?;
+    let ranges = request["alloc_ranges"]
+        .as_array()
+        .filter(|v| !v.is_empty())
+        .ok_or("missing allocation windows")?;
+    let mut windows = Vec::new();
+    for window in ranges {
+        let start = window["base"].as_u64().ok_or("invalid window base")?;
+        let length = window["size"]
+            .as_u64()
+            .filter(|n| *n > 0)
+            .ok_or("invalid window size")?;
+        let end = start
+            .checked_add(length)
+            .ok_or("allocation window overflow")?;
+        // Never join adjacent DT windows before subtracting the request size.
+        let mut cursor = start.max(DRAM.0);
+        let limit = end.min(DRAM.1);
+        for &(lo, hi) in excluded.iter().chain(std::iter::once(&DRAM_END)) {
+            if cursor >= limit {
+                break;
+            }
+            let stop = lo.min(limit);
+            if stop.saturating_sub(cursor) >= size {
+                windows.push((cursor, stop - size + 1));
+            }
+            cursor = cursor.max(hi);
+        }
+    }
+    Ok(union(windows)
+        .into_iter()
+        .map(|(a, b)| b.div_ceil(align) - a.div_ceil(align))
+        .sum())
+}
+const DRAM_END: Range = (DRAM.1, DRAM.1);
 fn audit(doc: &Value) -> Result<(), &'static str> {
     let h = &doc["hardware"];
     if doc["schema_version"] != 1
@@ -69,6 +114,21 @@ fn audit(doc: &Value) -> Result<(), &'static str> {
         spans.push(range(gap)?)
     }
     let merged = union(spans);
+    let mut names = std::collections::BTreeSet::new();
+    for request in dynamic {
+        let name = request["name"]
+            .as_str()
+            .and_then(|n| n.strip_prefix("/reserved-memory/"))
+            .filter(|n| !n.is_empty())
+            .ok_or("invalid request name")?;
+        if !names.insert(name) {
+            return Err("duplicate request");
+        }
+        println!(
+            "{name}: {} possible starts considered independently",
+            candidates(request, &merged)?
+        );
+    }
     for &(lo, hi) in &merged {
         println!("exclude [{lo:#x}, {hi:#x})")
     }
@@ -104,4 +164,15 @@ fn invalid_ranges() {
     for (base, size) in [(0, 1), (DRAM.0, 0), (DRAM.1, 1), (DRAM.0, u64::MAX)] {
         assert!(range(&serde_json::json!({"base":base,"size":size})).is_err())
     }
+}
+#[test]
+fn dynamic_windows() {
+    let b = DRAM.0;
+    let mut v = serde_json::json!({"size":8,"alignment":4,"alloc_ranges":[{"base":b,"size":12},{"base":b,"size":12},{"base":b+12,"size":8}]});
+    assert_eq!(candidates(&v, &[]), Ok(3));
+    assert_eq!(candidates(&v, &[(b + 7, b + 12)]), Ok(1));
+    v["alloc_ranges"] = serde_json::json!([{"base":DRAM.1-9,"size":100}]);
+    assert_eq!(candidates(&v, &[]), Ok(1));
+    v["alignment"] = 3.into();
+    assert!(candidates(&v, &[]).is_err());
 }

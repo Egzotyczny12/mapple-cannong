@@ -27,3 +27,9 @@ The boot CPU records up to 2047 bytes of numbered XNU stage labels in initialize
 The framebuffer path requires a future loader to verify exclusive scanout ownership before supplying a 32-bit `cannong-scanout-owned` value of 1 in the mapple-fbcon node. This assertion alone cannot establish ownership. The kernel also checks boot-video agreement, zero offset and rotation, 1080 × 2340 geometry, 32-bit depth, stride, 16 KiB alignment, and a single rounded frame inside the DRAM extent. No producer sets this property yet. No physical framebuffer address is compiled into the cannong console.
 
 On Linux, the upstream product selector and ARM64 Mach-O console compilation succeeded. The standalone host harness exercised replay, copied labels, disabled output, buffer saturation and geometry rejection. Neither the complete kernel nor the serial and framebuffer integration ran on the phone.
+
+### Dynamic request ambiguity
+
+The [Open Mapple loader](https://github.com/open-mapple/mapple_loader/blob/c716e66bb5f742caed897a6b8751cd95e1b1fb00/shim/holes.c) (main, MIT) excludes the DTB, initrd and fixed reservations, rounds outward to 16 KiB, and adds a SPACED-specific connectivity range. Do not copy that range to cannong.
+
+The memory command counts aligned starts for each request in isolation after clipping its allocation windows to DRAM and subtracting the recovery exclusions. Overlapping windows count a start only once. The archived observation gives 38 starts for movable CMA, 82 for connectivity and 79 for Wi-Fi. All eleven requests have multiple candidates. Counts do not model simultaneous allocation, allocator policy or LK ownership. Capture actual assignments or explicit release decisions before using any region. Exit 2 remains intentional.
