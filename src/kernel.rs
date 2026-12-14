@@ -51,6 +51,8 @@ fn inspect(data: &[u8]) -> Result<(u64, u64, u64), &'static str> {
         "_cannong_mtu3_probe",
         "_cannong_mtu3_dma_reserve",
         "_cannong_mtu3_dma_get",
+        "_cannong_mtu3_dma_sync",
+        "_cannong_mtu3_dma_cache_sync",
         "_cannong_mtu3_qmu_prepare_gpd",
         "_cannong_mtu3_qmu_publish_gpd",
         "_cannong_scanout_valid",

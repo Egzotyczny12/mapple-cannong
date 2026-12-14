@@ -13,6 +13,9 @@ const QMU_DMA_LIMIT: u64 = 1 << 36;
 const DMA_ARENA_ALIGN: usize = 16 * 1024;
 const DMA_ARENA_BYTES: usize = 64 * 1024;
 const DMA_CHECK_GRANULE: usize = 4 * 1024;
+const DMA_CACHE_LINE_BYTES: usize = 64; // MT6853 XNU MMU_CLINE is 6.
+const DMA_SYNC_CLEAN: u32 = 0;
+const DMA_SYNC_FLUSH: u32 = 1;
 // Mach-O's final __bss section is only guaranteed 4 KiB alignment by the
 // current linker, so reserve enough extra space to align the usable window.
 const DMA_ARENA_STORAGE_BYTES: usize =
@@ -109,6 +112,53 @@ pub unsafe extern "C" fn cannong_mtu3_dma_get(
     0
 }
 
+type CacheSync = extern "C" fn(address: usize, length: usize);
+
+/// Synchronize a cache-line-aligned range in the verified DMA arena.
+///
+/// `operation` 0 cleans CPU writes to the point of coherency before device
+/// reads. Operation 1 cleans and invalidates before device writes or after the
+/// device has completed, before CPU reads. The supplied functions must provide
+/// the matching XNU cache operation and a completion barrier.
+///
+/// Returns 0 on success; -1 before arena reservation; -2 for an invalid or
+/// out-of-range span; -3 for an unsupported operation; -4 if its callback is
+/// missing; -5 if the linked arena storage does not meet its alignment rule.
+#[no_mangle]
+pub extern "C" fn cannong_mtu3_dma_sync(
+    offset: usize,
+    length: usize,
+    operation: u32,
+    clean: Option<CacheSync>,
+    flush: Option<CacheSync>,
+) -> i32 {
+    if DMA_ARENA_PA.load(Ordering::Acquire) == 0 {
+        return -1;
+    }
+    let Some(end) = offset.checked_add(length) else {
+        return -2;
+    };
+    if length == 0
+        || offset & (DMA_CACHE_LINE_BYTES - 1) != 0
+        || length & (DMA_CACHE_LINE_BYTES - 1) != 0
+        || end > DMA_ARENA_BYTES
+    {
+        return -2;
+    }
+    let sync = match operation {
+        DMA_SYNC_CLEAN => clean,
+        DMA_SYNC_FLUSH => flush,
+        _ => return -3,
+    };
+    let Some(sync) = sync else { return -4 };
+    let Some(base) = (unsafe { dma_arena_ptr() }) else { return -5 };
+    let address = unsafe { base.add(offset) }.addr();
+    core::sync::atomic::compiler_fence(Ordering::SeqCst);
+    sync(address, length);
+    core::sync::atomic::compiler_fence(Ordering::SeqCst);
+    0
+}
+
 /// Build one MediaTek QMU general-purpose descriptor for the MT6853's 36-bit
 /// device controller. This only formats memory; it never maps DMA memory,
 /// synchronizes caches, touches MMIO, or starts a queue.
@@ -116,9 +166,10 @@ pub unsafe extern "C" fn cannong_mtu3_dma_get(
 /// `direction` is 0 for TX and 1 for RX. `zero_packet` is 0 or 1 and is only
 /// valid for TX. The output has HWO clear and a checksum computed as if HWO
 /// were set. The caller must sync the descriptor body, call
-/// `cannong_mtu3_qmu_publish_gpd`, sync the ownership byte, then make the queue
-/// visible to QMU. The ring's cache-line ownership policy is still the caller's
-/// responsibility.
+/// `cannong_mtu3_dma_sync` over the full cache line, call
+/// `cannong_mtu3_qmu_publish_gpd`, sync that cache line again, then make the
+/// queue visible to QMU. Cache lines contain four GPDs; the caller must keep
+/// each line exclusively CPU-owned or QMU-owned at any one time.
 ///
 /// Returns 0 on success; -1 for a null or unaligned output pointer; -2 for an
 /// invalid direction/flag combination; -3 for an out-of-range or unaligned

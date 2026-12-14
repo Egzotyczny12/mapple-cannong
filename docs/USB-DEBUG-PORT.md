@@ -60,20 +60,37 @@ uses memory already owned by the kernel image and touches no USB hardware.
 The compiled Rust object currently adds an 80 KiB BSS section including
 alignment and metadata space.
 
-Cache synchronization and cache-line ownership for an active QMU ring remain
-open. The current USB status probe remains read-only, and no QMU descriptor has
-been submitted to hardware.
+The host build now wires the arena sync entry point to XNU's existing
+`CleanPoC_DcacheRegion` and `FlushPoC_DcacheRegion` routines. MT6853's board
+config does not declare `__ARM_COHERENT_IO__` or Apple ARM64 cache behavior;
+the generic XNU assembly uses `dc cvac` for clean and `dc civac` for
+clean-plus-invalidate, with completion barriers. `cannong_mtu3_dma_sync`
+accepts only 64-byte-aligned ranges wholly inside the verified 64 KiB arena.
+Startup cleans the whole arena after reservation, but no QMU descriptor or USB
+packet is submitted.
+
+For a future queue, clean TX data before giving it to QMU. Clean and invalidate
+RX buffers before device ownership, then clean and invalidate again after
+completion before the CPU reads them. For GPDs, sync the whole 64-byte line
+after preparing the body, publish HWO, and sync that line again before starting
+the queue. After completion, sync the line before reading the hardware-updated
+descriptor. The second sync is safe only while CPU code leaves the line
+untouched during device ownership; a clean cache line can then be invalidated
+without writing stale contents over the device's update. Cache lines contain
+four 16-byte GPDs, so do not edit or republish one descriptor while QMU owns
+another descriptor in the same line. This serial ownership rule still needs a
+controller backend and device validation.
 
 `src/mtu3.rs` now contains the pure 16-byte GPD formatter
 `cannong_mtu3_qmu_prepare_gpd` and the separate ownership-bit publisher
 `cannong_mtu3_qmu_publish_gpd`. The formatter validates 36-bit addresses,
 descriptor alignment, direction and length; it computes the hardware checksum
 while leaving HWO clear. The publisher sets HWO between AArch64 store barriers.
-The caller still must synchronize the descriptor body, publish HWO, synchronize
-that ownership change, and respect cache-line ownership if the ring is not
-coherent. `scripts/mtu3-object.sh out/cannong_mtu3.o` successfully built the
-arm64 kernel object on 2026-12-14. This is a compile result only; the helpers
-are not connected to a gadget or queue and have not been tested against MTU3.
+The range-checked sync helper uses offsets rather than arbitrary addresses and
+delegates cache operations to XNU; callers still own queue serialization and
+buffer lifetimes. `scripts/mtu3-object.sh out/cannong_mtu3.o` successfully built
+the arm64 kernel object on 2026-12-14. The helpers are not connected to a
+gadget or queue and have not been exercised on MTU3.
 
 Open Mapple's existing `bsd/dev/usb_link.c` is a different controller backend.
 It targets an MT6781 MUSB controller and T-PHY, selects endpoints through an
@@ -86,13 +103,20 @@ wrong register layout and cannot make the MUSB path work on cannong.
 The pinned MT6853 Linux MTU3 implementation shows the device-side requirements:
 
 * MAC/IPPC discovery, reset, clocks, and PHY initialization are separate
-  platform steps (`mtu3_plat.c`, `mtu3_core.c`). Its platform probe sets a
-  32-bit DMA mask by default; the phone-specific path may enable 36-bit DMA.
+  platform steps (`mtu3_plat.c`, `mtu3_core.c`). The pinned MT6853 source DT
+  omits `dma-coherent` on `mtu3_0`, and its platform probe sets a 32-bit DMA
+  mask by default; the recovery phone driver separately reports 36-bit DMA.
+  The QMU limit follows the phone log. The XNU backend uses explicit cache
+  synchronization because its board config does not declare coherent I/O.
+  Neither source replaces a native XNU hardware check.
 * EP0 handles setup packets and device/configuration descriptors. Non-control
   endpoints are configured from endpoint descriptors (`mtu3_gadget.c`).
 * Bulk data is queued through QMU rings of 16-byte GPD descriptors, with DMA
   buffers, checksums, ownership bits, queue start/stop, and completion/error
-  handling (`mtu3_qmu.c`). This is not a CPU FIFO copy path.
+  handling (`mtu3_qmu.c`). Linux allocates GPD rings with `dma_pool_zalloc`
+  and maps request buffers with `usb_gadget_map_request` in
+  `mtu3_gadget.c`; those Linux DMA APIs provide the cache/ownership contract
+  that XNU must supply independently. This is not a CPU FIFO copy path.
 * Device and QMU interrupts are part of the Linux driver. A panic-safe XNU path
   would need its own bounded polling/completion behavior; the normal interrupt
   path cannot be assumed to run once XNU stops other CPUs.
@@ -130,6 +154,8 @@ References:
 * [XNU Wi-Fi DMA allocation example](https://github.com/open-mapple/xnu_kernel_mediatek_common/blob/9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c/iokit/Kernel/arm/MT6631WiFi.cpp)
 * [XNU physically masked descriptor API](https://github.com/open-mapple/xnu_kernel_mediatek_common/blob/9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c/iokit/IOKit/IOBufferMemoryDescriptor.h)
 * [Pinned Open Mapple MTK loader BSS initialization](https://github.com/open-mapple/mapple_loader/blob/c716e66bb5f742caed897a6b8751cd95e1b1fb00/mtk/loader/mtkloader.c#L2914-L2924)
+* [XNU ARM cache maintenance assembly](https://github.com/open-mapple/xnu_kernel_mediatek_common/blob/9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c/osfmk/arm64/caches_asm.s)
+* [XNU ARM cache maintenance declarations](https://github.com/open-mapple/xnu_kernel_mediatek_common/blob/9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c/osfmk/arm/caches_internal.h)
 
 ## Work order and exit gates
 

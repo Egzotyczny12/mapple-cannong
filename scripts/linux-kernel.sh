@@ -82,6 +82,10 @@ check)
     cd macos-obj/DEVELOPMENT_ARM64_MT6853
     llvm-nm osfmk/DEVELOPMENT/arm_init.o | grep " U _cannong_mtu3_probe$"
     llvm-nm osfmk/DEVELOPMENT/arm_init.o | grep " U _cannong_mtu3_dma_reserve$"
+    llvm-nm osfmk/DEVELOPMENT/arm_init.o | grep " U _cannong_mtu3_dma_sync$"
+    llvm-nm osfmk/DEVELOPMENT/arm_init.o | grep " T _cannong_mtu3_dma_cache_sync$"
+    llvm-nm osfmk/DEVELOPMENT/arm_init.o | grep " U _CleanPoC_DcacheRegion$"
+    llvm-nm osfmk/DEVELOPMENT/arm_init.o | grep " U _FlushPoC_DcacheRegion$"
     llvm-nm osfmk/DEVELOPMENT/arm_init.o | grep " U _ml_io_map_with_prot$"
     # Match the caller and provider in objects produced by XNU's own make rules.
     for pair in osfmk/arm_init:osfmk/early_console:cannong_console_replay \

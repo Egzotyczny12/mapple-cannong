@@ -1,0 +1,29 @@
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -337,5 +337,15 @@
+ #if defined(MT6853)
+ #if DEVELOPMENT || DEBUG
++extern int cannong_mtu3_dma_sync(size_t, size_t, uint32_t,
++    void (*)(vm_offset_t, size_t), void (*)(vm_offset_t, size_t));
++
++int
++cannong_mtu3_dma_cache_sync(size_t offset, size_t length, uint32_t operation)
++{
++	return cannong_mtu3_dma_sync(offset, length, operation,
++	    CleanPoC_DcacheRegion, FlushPoC_DcacheRegion);
++}
++
+ extern int cannong_mtu3_probe(uint32_t, uint32_t, uintptr_t (*)(uint64_t, size_t));
+ 
+ static uintptr_t
+@@ -568,7 +578,10 @@
+ 	if (PE_parse_boot_argn("mp_usblink", &cannong_mtu3_dma_mode,
+ 	    sizeof(cannong_mtu3_dma_mode)) && cannong_mtu3_dma_mode == 1) {
+ 		extern int cannong_mtu3_dma_reserve(vm_offset_t (*)(vm_offset_t));
+ 		int dma_status = cannong_mtu3_dma_reserve(ml_vtophys);
++		if (dma_status == 0) {
++			dma_status = cannong_mtu3_dma_cache_sync(0, 64 * 1024, 0);
++		}
+ 		early_console_mark(15, dma_status == 0 ?
+ 		    "MTU3 DMA arena ready" : "MTU3 DMA arena refused");
+ 	} else {
