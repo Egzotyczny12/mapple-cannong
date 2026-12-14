@@ -32,6 +32,10 @@ llvm-nm "$out/mtu3.o" | grep ' T _cannong_usb_device_descriptor'
 llvm-nm "$out/mtu3.o" | grep ' T _cannong_usb_ecm_config_descriptor'
 llvm-nm "$out/mtu3.o" | grep ' T _cannong_usb_ep0_handle'
 llvm-nm "$out/mtu3.o" | grep ' T _cannong_usb_ep0_commit'
+llvm-nm "$out/mtu3.o" | grep ' T _cannong_usb_ep0_transfer_begin'
+llvm-nm "$out/mtu3.o" | grep ' T _cannong_usb_ep0_next'
+llvm-nm "$out/mtu3.o" | grep ' T _cannong_usb_ep0_tx_complete'
+llvm-nm "$out/mtu3.o" | grep ' T _cannong_usb_ep0_rx_status'
 if llvm-nm -u "$out/mtu3.o" | grep .; then
     echo 'Unexpected runtime dependencies' >&2
     exit 1

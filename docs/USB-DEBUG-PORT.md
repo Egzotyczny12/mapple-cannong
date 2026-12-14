@@ -154,13 +154,21 @@ recipients; endpoint halt and remote-wakeup feature requests are not
 implemented. These routines are exported from the MTU3 Rust object
 and checked in the kernel executable. Their `repr(C)` declarations and
 host-endian setup-field contract are in [`include/cannong_usb.h`](../include/cannong_usb.h),
-but no XNU EP0 callback calls them yet.
+and the packet sequencer splits IN data into 64-byte packets, emits a required
+terminating ZLP, waits for the host's OUT status packet, or schedules the IN
+status packet for no-data requests. It returns FIFO byte offsets and deferred
+actions but performs no FIFO access or CSR write. The integration order is
+`ep0_handle` → `ep0_transfer_begin` → repeated `ep0_next`; the backend copies
+each TX_DATA range to FIFO and reports the TX acknowledgement with
+`ep0_tx_complete`. After WAIT_OUT_STATUS it reads and acknowledges the OUT
+status packet, then calls `ep0_rx_status`. It applies a returned action only
+after STEP_COMPLETE. No XNU EP0 callback calls this sequence yet.
 
-This is protocol formatting only. It has no EP0 PIO, endpoint programming,
-QMU ring, interrupt or polling path, reset handling, controller ownership, or
-USB host interoperability evidence. The 88-byte configuration and request
-decoder have only been cross-compiled into the kernel object; no hardware
-transfer has been run.
+This remains protocol formatting and packet sequencing only. There is no EP0
+PIO execution, endpoint programming, QMU ring, interrupt or polling path, reset
+handling, controller ownership, or USB host interoperability evidence. The
+88-byte configuration, request decoder and packet sequencer have only been
+cross-compiled into the kernel object; no hardware transfer has been run.
 
 ## Reusable debug protocol
 
@@ -188,6 +196,7 @@ References:
 * [Mapple USB link](../port-references/xnu_kernel_mediatek_common/bsd/dev/usb_link.c)
 * [Pinned MTU3 QMU implementation](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/usb/mtu3/mtu3_qmu.c)
 * [Pinned MTU3 gadget endpoint implementation](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/usb/mtu3/mtu3_gadget.c)
+* [Pinned MTU3 EP0 PIO state machine](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/usb/mtu3/mtu3_gadget_ep0.c)
 * [Pinned MTU3 platform initialization](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/usb/mtu3/mtu3_plat.c)
 * [XNU Wi-Fi DMA allocation example](https://github.com/open-mapple/xnu_kernel_mediatek_common/blob/9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c/iokit/Kernel/arm/MT6631WiFi.cpp)
 * [XNU physically masked descriptor API](https://github.com/open-mapple/xnu_kernel_mediatek_common/blob/9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c/iokit/IOKit/IOBufferMemoryDescriptor.h)

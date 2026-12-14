@@ -22,6 +22,13 @@ enum cannong_usb_ep0_action {
 	CANNONG_USB_ACTION_SET_PACKET_FILTER = 4,
 };
 
+enum cannong_usb_ep0_step_kind {
+	CANNONG_USB_STEP_TX_DATA = 1,
+	CANNONG_USB_STEP_TX_STATUS = 2,
+	CANNONG_USB_STEP_WAIT_OUT_STATUS = 3,
+	CANNONG_USB_STEP_COMPLETE = 4,
+};
+
 /* Layouts match the repr(C) types in src/usb.rs. */
 struct cannong_usb_config {
 	uint16_t vendor_id;
@@ -61,6 +68,27 @@ struct cannong_usb_ep0_reply {
 	uint16_t length;
 };
 
+/* Caller-owned sequencing state; all fields are maintained by the Rust API. */
+struct cannong_usb_ep0_transfer {
+	uint8_t phase;
+	uint8_t in_flight;
+	uint8_t zero_needed;
+	uint8_t zero_sent;
+	uint16_t offset;
+	uint16_t total_length;
+	uint16_t requested_length;
+	uint16_t current_length;
+	struct cannong_usb_ep0_reply reply;
+};
+
+struct cannong_usb_ep0_step {
+	uint8_t kind; /* enum cannong_usb_ep0_step_kind */
+	uint8_t reserved;
+	uint16_t offset;
+	uint16_t length;
+	struct cannong_usb_ep0_reply reply;
+};
+
 int32_t cannong_usb_device_descriptor(const struct cannong_usb_config *config,
 				      uint8_t *output, size_t capacity);
 int32_t cannong_usb_ecm_config_descriptor(const struct cannong_usb_config *config,
@@ -73,5 +101,15 @@ int32_t cannong_usb_ep0_handle(const struct cannong_usb_config *config,
 			       struct cannong_usb_ep0_reply *reply);
 int32_t cannong_usb_ep0_commit(struct cannong_usb_state *state,
 			       const struct cannong_usb_ep0_reply *reply);
+/* Begin after handle; call next/tx_complete for IN packets, rx_status for the
+ * host OUT status packet, and commit only after STEP_COMPLETE. */
+int32_t cannong_usb_ep0_transfer_begin(struct cannong_usb_ep0_transfer *transfer,
+				       uint16_t requested_length,
+				       const struct cannong_usb_ep0_reply *reply);
+int32_t cannong_usb_ep0_next(struct cannong_usb_ep0_transfer *transfer,
+			     struct cannong_usb_ep0_step *step);
+int32_t cannong_usb_ep0_tx_complete(struct cannong_usb_ep0_transfer *transfer);
+int32_t cannong_usb_ep0_rx_status(struct cannong_usb_ep0_transfer *transfer,
+				  uint16_t received_length);
 
 #endif

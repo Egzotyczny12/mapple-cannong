@@ -32,6 +32,22 @@ const ACTION_SET_CONFIGURATION: u8 = 2;
 const ACTION_SET_INTERFACE: u8 = 3;
 const ACTION_SET_PACKET_FILTER: u8 = 4;
 
+const TRANSFER_IN_DATA: u8 = 1;
+const TRANSFER_IN_STATUS: u8 = 2;
+const TRANSFER_WAIT_OUT_STATUS: u8 = 3;
+const TRANSFER_COMPLETE: u8 = 4;
+
+const IN_FLIGHT_NONE: u8 = 0;
+const IN_FLIGHT_DATA: u8 = 1;
+const IN_FLIGHT_STATUS: u8 = 2;
+
+const STEP_TX_DATA: u8 = 1;
+const STEP_TX_STATUS: u8 = 2;
+const STEP_WAIT_OUT_STATUS: u8 = 3;
+const STEP_COMPLETE: u8 = 4;
+
+const EP0_MAX_PACKET_BYTES: u16 = 64;
+
 /// Device identity and endpoint allocation supplied by the eventual backend.
 ///
 /// `speed` is 0 for full speed or 1 for high speed. Endpoint addresses include
@@ -87,6 +103,34 @@ pub struct Ep0Reply {
     pub value: u16,
     pub index: u16,
     pub length: u16,
+}
+
+/// Stateful USB control transfer progress. Initialize with
+/// `cannong_usb_ep0_transfer_begin` after a setup request is decoded.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Ep0Transfer {
+    phase: u8,
+    in_flight: u8,
+    zero_needed: u8,
+    zero_sent: u8,
+    offset: u16,
+    total_length: u16,
+    requested_length: u16,
+    current_length: u16,
+    reply: Ep0Reply,
+}
+
+/// Next PIO operation requested by the transfer state machine. For TX_DATA,
+/// write `length` response bytes beginning at `offset`; zero length is a ZLP.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Ep0PioStep {
+    pub kind: u8,
+    pub reserved: u8,
+    pub offset: u16,
+    pub length: u16,
+    pub reply: Ep0Reply,
 }
 
 fn valid_endpoint(address: u8, input: bool) -> bool {
@@ -276,7 +320,8 @@ fn handle_setup(
     output: &mut [u8],
 ) -> Result<Ep0Reply, i32> {
     validate(config)?;
-    if state.address > 127
+    if state.reserved != 0
+        || state.address > 127
         || state.configuration > 1
         || state.data_interface_alt > 1
         || (state.configuration == 0 && state.data_interface_alt != 0)
@@ -585,4 +630,207 @@ pub unsafe extern "C" fn cannong_usb_ep0_commit(
         return -1;
     }
     commit(state, reply).map_or_else(|code| code, |_| 0)
+}
+
+/// Start packet-level tracking for a decoded EP0 request.
+///
+/// `requested_length` is the setup packet's `wLength`; `reply` is the result
+/// from `cannong_usb_ep0_handle`. A data response is split into 64-byte EP0
+/// packets and may require a terminating ZLP. A no-data request schedules an
+/// IN status packet. No FIFO or controller register is accessed.
+///
+/// Returns 0 on success, -1 for an inconsistent reply, or -2 for null pointers.
+///
+/// # Safety
+/// `transfer` must be writable and `reply` readable. Their ranges must not
+/// overlap.
+#[no_mangle]
+pub unsafe extern "C" fn cannong_usb_ep0_transfer_begin(
+    transfer: *mut Ep0Transfer,
+    requested_length: u16,
+    reply: *const Ep0Reply,
+) -> i32 {
+    if transfer.is_null() || reply.is_null() {
+        return -2;
+    }
+    let reply = unsafe { *reply };
+    let (phase, total_length, zero_needed) = match reply.kind {
+        REPLY_DATA
+            if requested_length != 0
+                && reply.action == ACTION_NONE
+                && reply.length != 0
+                && reply.length <= requested_length
+                && reply.length as usize <= CONFIG_DESCRIPTOR_BYTES =>
+        {
+            let needs_zlp =
+                reply.length < requested_length && reply.length % EP0_MAX_PACKET_BYTES == 0;
+            (TRANSFER_IN_DATA, reply.length, needs_zlp as u8)
+        }
+        REPLY_STATUS
+            if requested_length == 0
+                && reply.length == 0
+                && reply.action <= ACTION_SET_PACKET_FILTER =>
+        {
+            (TRANSFER_IN_STATUS, 0, 0)
+        }
+        _ => return -1,
+    };
+    unsafe {
+        transfer.write(Ep0Transfer {
+            phase,
+            in_flight: IN_FLIGHT_NONE,
+            zero_needed,
+            zero_sent: 0,
+            offset: 0,
+            total_length,
+            requested_length,
+            current_length: 0,
+            reply,
+        })
+    };
+    0
+}
+
+/// Describe the next EP0 PIO action without performing it.
+///
+/// Returns 0 on success, -1 for invalid transfer state, or -2 for null
+/// pointers. `STEP_TX_DATA` gives the response-buffer range to write to FIFO;
+/// `STEP_TX_STATUS` requests a zero-length IN status packet;
+/// `STEP_WAIT_OUT_STATUS` waits for the host's zero-length OUT status packet;
+/// and `STEP_COMPLETE` carries the deferred reply/action after the handshake.
+///
+/// # Safety
+/// `transfer` must be readable and writable. `step` must be writable. Their
+/// ranges must not overlap.
+#[no_mangle]
+pub unsafe extern "C" fn cannong_usb_ep0_next(
+    transfer: *mut Ep0Transfer,
+    step: *mut Ep0PioStep,
+) -> i32 {
+    if transfer.is_null() || step.is_null() {
+        return -2;
+    }
+    let transfer = unsafe { &mut *transfer };
+    if transfer.in_flight != IN_FLIGHT_NONE {
+        return -1;
+    }
+
+    let mut next = Ep0PioStep::default();
+    match transfer.phase {
+        TRANSFER_IN_DATA => {
+            if transfer.total_length == 0
+                || transfer.requested_length == 0
+                || transfer.total_length > transfer.requested_length
+                || transfer.offset > transfer.total_length
+                || transfer.zero_needed > 1
+                || transfer.zero_sent > 1
+            {
+                return -1;
+            }
+            let length = if transfer.offset < transfer.total_length {
+                core::cmp::min(
+                    EP0_MAX_PACKET_BYTES,
+                    transfer.total_length - transfer.offset,
+                )
+            } else if transfer.zero_needed != 0 && transfer.zero_sent == 0 {
+                0
+            } else {
+                transfer.phase = TRANSFER_WAIT_OUT_STATUS;
+                next.kind = STEP_WAIT_OUT_STATUS;
+                unsafe { step.write(next) };
+                return 0;
+            };
+            transfer.in_flight = IN_FLIGHT_DATA;
+            transfer.current_length = length;
+            next.kind = STEP_TX_DATA;
+            next.offset = transfer.offset;
+            next.length = length;
+        }
+        TRANSFER_IN_STATUS => {
+            if transfer.requested_length != 0 || transfer.total_length != 0 {
+                return -1;
+            }
+            transfer.in_flight = IN_FLIGHT_STATUS;
+            next.kind = STEP_TX_STATUS;
+        }
+        TRANSFER_WAIT_OUT_STATUS => next.kind = STEP_WAIT_OUT_STATUS,
+        TRANSFER_COMPLETE => {
+            next.kind = STEP_COMPLETE;
+            next.reply = transfer.reply;
+        }
+        _ => return -1,
+    }
+    unsafe { step.write(next) };
+    0
+}
+
+/// Notify the state machine that the current IN packet was acknowledged.
+///
+/// Returns 0 on success, -1 when no IN packet is pending, or -2 for a null
+/// pointer. A status packet completes the transaction; a data packet advances
+/// the response offset. The next call to `cannong_usb_ep0_next` exposes the
+/// following data packet, ZLP, or OUT-status wait.
+///
+/// # Safety
+/// `transfer` must be a writable `Ep0Transfer`.
+#[no_mangle]
+pub unsafe extern "C" fn cannong_usb_ep0_tx_complete(transfer: *mut Ep0Transfer) -> i32 {
+    if transfer.is_null() {
+        return -2;
+    }
+    let transfer = unsafe { &mut *transfer };
+    match (transfer.phase, transfer.in_flight) {
+        (TRANSFER_IN_DATA, IN_FLIGHT_DATA) => {
+            if transfer.current_length > EP0_MAX_PACKET_BYTES
+                || (transfer.current_length == 0
+                    && (transfer.zero_needed == 0
+                        || transfer.zero_sent != 0
+                        || transfer.offset != transfer.total_length))
+            {
+                return -1;
+            }
+            let Some(offset) = transfer.offset.checked_add(transfer.current_length) else {
+                return -1;
+            };
+            if offset > transfer.total_length {
+                return -1;
+            }
+            transfer.offset = offset;
+            if transfer.current_length == 0 {
+                transfer.zero_sent = 1;
+            }
+            transfer.current_length = 0;
+            transfer.in_flight = IN_FLIGHT_NONE;
+            0
+        }
+        (TRANSFER_IN_STATUS, IN_FLIGHT_STATUS) => {
+            transfer.phase = TRANSFER_COMPLETE;
+            transfer.in_flight = IN_FLIGHT_NONE;
+            0
+        }
+        _ => -1,
+    }
+}
+
+/// Complete the host-to-device OUT status stage after an IN data transfer.
+///
+/// `received_length` must be zero. Returns 0 on success, -1 for an unexpected
+/// phase or nonempty status packet, or -2 for a null pointer.
+///
+/// # Safety
+/// `transfer` must be a writable `Ep0Transfer`.
+#[no_mangle]
+pub unsafe extern "C" fn cannong_usb_ep0_rx_status(
+    transfer: *mut Ep0Transfer,
+    received_length: u16,
+) -> i32 {
+    if transfer.is_null() {
+        return -2;
+    }
+    let transfer = unsafe { &mut *transfer };
+    if transfer.phase != TRANSFER_WAIT_OUT_STATUS || received_length != 0 {
+        return -1;
+    }
+    transfer.phase = TRANSFER_COMPLETE;
+    0
 }

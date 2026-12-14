@@ -134,11 +134,11 @@ The harness emulates the ARM `AT S1E1R` instruction by walking the final XNU tab
 
 ### CDC-ECM descriptor and EP0 layer build
 
-The software-only CDC-ECM layer in `src/usb.rs` is included in the no_std MTU3 object. The incremental `make linux-build` linked its four exported C ABI entry points into both kernel exports. `make linux-check` accepted the stripped and unstripped Mach-O files, and `scripts/check-board.sh` confirmed the object symbols and absence of Rust runtime dependencies. No test target, phone, MTU3 register, or USB transfer was run for this milestone.
+The software-only CDC-ECM layer in `src/usb.rs` is included in the no_std MTU3 object. The incremental `make linux-build` linked its eight exported C ABI entry points into both kernel exports. `make linux-check` accepted the stripped and unstripped Mach-O files, and `scripts/check-board.sh` confirmed the object symbols and absence of Rust runtime dependencies. No test target, phone, MTU3 register, or USB transfer was run for this milestone.
 
 | Local file under out/ | Bytes | SHA-256 for this build |
 | --- | ---: | --- |
-| cannong-kernel | 15751936 | b836f664d109a29e109aef931cfe3e3a21b6d294cdc99dc229be56d1f7c3f854 |
-| cannong-kernel.unstripped | 19724960 | 4c348b2031f6127174a4933d80c1282ab43af432b63c3171697a4d2cae4c68de |
+| cannong-kernel | 15752112 | 1fd69788cdce2049093a974f1e2727482f1f4369a3adc5e1b06738aef16875f0 |
+| cannong-kernel.unstripped | 19725136 | 84f5a65a1063a3b37611de9d5ea5549eed3664f6efe92ccde422920b0bf082e2 |
 
-These are local development artifacts; keep them out of source control. The descriptor and setup decoder are not yet called by XNU EP0 code, and do not establish controller ownership or USB interoperability.
+These are local development artifacts; keep them out of source control. The descriptor, setup decoder and packet sequencer are not yet called by XNU EP0 code, and do not establish controller ownership or USB interoperability.
