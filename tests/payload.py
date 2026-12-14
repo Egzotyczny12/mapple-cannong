@@ -38,7 +38,48 @@ root.children = [chosen]
 blob = pack.adt.serialize(root)
 
 
-def check(kernel, tree):
+def measure_reference(tmp):
+    """Link the SPACED reference for sizing only. Never run or emit a raw Image."""
+    repo = Path("../port-references/mapple_loader").resolve()
+    pinned = "c716e66bb5f742caed897a6b8751cd95e1b1fb00"
+    # Compile only tracked input from the pinned tree, excluding local overrides.
+    shim = tmp / "shim"
+    shim.mkdir()
+    files = subprocess.check_output(
+        ["git", "-C", repo, "ls-tree", "--name-only", pinned + ":shim"], text=True)
+    for name in files.splitlines():
+        if name.endswith((".h", ".c", ".S", ".ld")):
+            (shim / name).write_bytes(subprocess.check_output(
+                ["git", "-C", repo, "show", f"{pinned}:shim/{name}"]))
+    loader = subprocess.check_output(
+        ["git", "-C", repo, "show", pinned + ":mtk/loader/mtkloader.c"], text=True)
+    kernel_pa = next(int(line.split()[2].removesuffix("ULL"), 0)
+                     for line in loader.splitlines() if line.startswith("#define KERNEL_PA "))
+    assert kernel_pa == lo
+    # Match build-spaced.sh object order and ABI, stop at the ELF link.
+    objects = []
+    for src in "start.S mt6781.c console.c fdt.c holes.c identity.c loader.c bootrec.c".split():
+        obj = Path(src).with_suffix(".o")
+        subprocess.run(["clang", "--target=aarch64-none-elf", "-O2", "-ffreestanding",
+                        "-nostdlib", "-fno-pic", "-mgeneral-regs-only", "-mstrict-align",
+                        "-fno-stack-protector", "-DMT6781_SHIM", "-DSPACED",
+                        "-c", src, "-o", obj], cwd=shim, check=True)
+        objects.append(obj)
+    subprocess.run(["ld.lld", "-T", "shim.ld", "--build-id=none", "-N", *objects,
+                    "-o", "shim.elf"], cwd=shim, check=True)
+    symbols = subprocess.check_output(["llvm-nm", "--defined-only", "shim.elf"],
+                                      cwd=shim, text=True)
+    addr = {name: int(value, 16) for value, _, name in
+            (line.split() for line in symbols.splitlines())}
+    assert addr["_head"] == 0
+    assert addr["_stack_top"] - addr["_bss_end"] == 0x8000
+    assert addr["_end"] - addr["_sec_stacks"] == 8 * 4096
+    assert addr["_stack_top"] <= addr["_sec_stacks"]
+    assert kernel_pa + addr["_end"] <= hi
+    return kernel_pa + addr["_end"]
+
+
+def check(kernel, tree, resident_end):
     subprocess.run(ctl + ["kernel-check", kernel], check=True)
     data, info = pack.build(kernel, tree, "host-test-only")
     magic, version, count = struct.unpack_from("<8sII", data)
@@ -52,6 +93,19 @@ def check(kernel, tree):
     segments = [s for s in image["segs"] if s["vmsize"]]
     assert count == len(segments) and pc == image["entry"]
     assert end == max(s["vmaddr"] + s["vmsize"] for s in segments)
+    first = min(s["vmaddr"] for s in segments) - virt + base
+    top = ((base + end - virt + length + 0x3fff) & ~0x3fff) + 0x4000
+    print(f"Reference shim end {resident_end:#x}, first segment {first:#x}, "
+          f"fixture top including boot args {top:#x}")
+    assert resident_end <= first < top <= hi
+    fixed = hardware["fixed_reservations"]
+    assert all(r["base"] >= top or r["base"] + r["size"] <= base for r in fixed)
+    # loader.c checks the whole managed window when phys_base is unchanged.
+    # Even though the fixture leaves the payload intact, this guard rejects it.
+    rd = hardware["recovery_mblocks"]["ramdisk_addr_mb"]
+    assert top <= rd["base"] and len(data) <= rd["size"]
+    assert rd["base"] + len(data) > phys and rd["base"] < phys + size
+    print("Full-DRAM fixture would fail upstream ramdisk overlap guard")
     collisions = []
     for i, seg in enumerate(segments):
         va, span, pos, n = struct.unpack_from("<4Q", data, 0x2a8 + 32*i)
@@ -69,7 +123,8 @@ def check(kernel, tree):
 
 
 with tempfile.TemporaryDirectory() as tmp:
+    resident_end = measure_reference(Path(tmp))
     tree = Path(tmp) / "fixture.adt"
     tree.write_bytes(blob)
     for name in ("cannong-kernel", "cannong-kernel.unstripped"):
-        check(Path("out") / name, tree)
+        check(Path("out") / name, tree, resident_end)
