@@ -1,0 +1,16 @@
+.env
+.env.*
+cli.mjs
+TRACKER_QUEUE.md
+/target/
+*.img
+*.ipsw
+*.bin
+*.log
+/logs/
+/out/
+*.dtb
+*.dtbo
+*.ipsw
+*.kc
+*.macho

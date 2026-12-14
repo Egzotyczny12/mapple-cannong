@@ -1,0 +1,26 @@
+# Redmi Note 9T research
+
+The 2026-12-14 Android 15 ADB check reported M2007J22G, cannong, ro.board.platform=mt6853, ro.vendor.mediatek.platform=MT6853, and fts_ts in dumpsys input. ro.soc.model was empty. Verified boot reported orange. Temporary fastboot boot support is unconfirmed. The 108 GiB data volume is consistent with the [128 GB UFS 2.2 variant](https://www.mi.com/global/product/redmi-note-9t/specs/). The retail SoC is Dimensity 800U with six A55 and two A76 cores and Mali-G57 MC3. The recovery memory node spans 4 GiB but contains reservations. Do not treat it as a contiguous free buffer.
+
+## Revision inventory
+
+All GitHub entries below use main unless labelled otherwise. These are references, not bundled sources.
+- [open-mapple/manifest](https://github.com/open-mapple/manifest/tree/52602bca8c75bb569e113e365240a60fa6f589e2) — main 52602bca8c75bb569e113e365240a60fa6f589e2
+- [open-mapple/xnu_kernel_mediatek_common](https://github.com/open-mapple/xnu_kernel_mediatek_common/tree/9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c) — main 9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c
+- [open-mapple/xnu_kernel_mediatek_mt6781](https://github.com/open-mapple/xnu_kernel_mediatek_mt6781/tree/801d7681b0d157e2f5751452edc8e76ae2e866ee) — main 801d7681b0d157e2f5751452edc8e76ae2e866ee
+- [open-mapple/xnu_device_realme_spaced](https://github.com/open-mapple/xnu_device_realme_spaced/tree/24708959dce68bd823aa645d5a5d2395a887e506) — main 24708959dce68bd823aa645d5a5d2395a887e506
+- [open-mapple/mapple_gpu_mali](https://github.com/open-mapple/mapple_gpu_mali/tree/f893fed9bd8ff26daf1a3303e42b96ac29335b8b) — main f893fed9bd8ff26daf1a3303e42b96ac29335b8b
+- [akshaynexus/iOSPlus10](https://github.com/akshaynexus/iOSPlus10/tree/146e889430bab755329dde7104cc0fa002f44bfb) — main 146e889430bab755329dde7104cc0fa002f44bfb
+- [akshaynexus/OneiOS](https://github.com/akshaynexus/OneiOS/tree/b948ddff02bd72a468ff755ec1b44f428212816e) — main b948ddff02bd72a468ff755ec1b44f428212816e
+- Android kernel reference, xiaomi-mt6853-devs/android_kernel_xiaomi_cannon, lineage-20 61923102fe542f96a4a993b78760c975c0b7508f. Review GPL files as hardware references only. Inspect arch/arm64/configs/cannon_defconfig, drivers/gpu/drm/panel/panel_j22_*, drivers/scsi/ufs/mediatek/mt6853/ and sound/soc/mediatek/mt6853/mt6853-mt6359.c.
+
+## Bring-up order and evidence
+
+1. Confirm all memory exclusions, clocks, GICv3 and PSCI on MT6853 before placing an image. The [Narzo 30 Pro](https://hackios.appaiproxy.com/device/realme-narzo-30-pro) matches the SoC. Tracker reports touch, partial boot and broken GPU. No reusable XNU source was listed there.
+2. Keep the console visible on the inherited framebuffer. The realme device.conf uses an unrelated touch driver and writable storage. Do not boot those defaults. Identify the active J22 panel before DSI initialization.
+3. Build read-only UFS diagnostics, then validate FocalTech input and buttons. No writing logs to userdata. iOSPlus10 patch 0367 assumes its own UFS layout. Patch 0360 needs a panic-safe polling transport. Mapple bsd/dev/usb_link.c targets MT6781 MUSB, whereas cannong uses MTU3. Port the transport before enabling UDP 5140 logging or 5141 control. Neither is operational yet.
+4. Establish CPU rendering. The [realme 8i](https://hackios.appaiproxy.com/device/realme-8i) reports working Metal, audio, battery, modem and camera. Its G57 MC2 differs from MC3. Compare driver/metal, driver/vmg_air.c, driver/isa, docs/uapi.md and the MappleGPU kernel interface. See also [viva-gpu by Nicola Leone Ciardi - https://github.com/Nik300/viva-gpu](https://github.com/Nik300/viva-gpu). Review GPL-3.0-or-later additional attribution terms and NOTICE before any import. Keep APSL and MIT notices on kernel sources.
+5. Check HEVC separately for white snapshots. OneiOS kernel/patches/oneios-hosted/codec and runtime/bridges/encoder depend on Android MediaCodec. Native XNU cannot assume an Android host. Record Metal failures, memory pressure and GPU faults separately.
+6. Identify the exact wireless chip and amplifier before adapting Wi-Fi or audio. Test battery, thermal, radio and camera independently. No iOS subsystem has been proven on this phone.
+
+Tracker CLI reviewed 2026-12-14, SHA-256 b8bbadf540c1beeea875c1c20c8d9c6f7fd8af3d1e9877e8c418069bbe785456.
