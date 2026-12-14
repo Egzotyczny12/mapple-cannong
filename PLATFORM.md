@@ -44,6 +44,12 @@ The connected Android tree listed size, alignment, alloc-ranges, compatible and 
 
 This allocation happens in Linux and is not evidence that LK reserved a fixed 720 MiB pool. It also cannot exclude independent firmware claims. The memory audit checks the four-byte recovery initrd bounds against the ramdisk allocation and counts each request twice, with and without the high fixture excluded. Of 38 possible aligned CMA placements, 19 intersect the 992 MiB fixture. No other request intersects it. These counts describe geometry, not probability or actual allocation. The audit still requires separate LK evidence.
 
+### Loader compatibility boundary
+
+The pinned [Open Mapple MTK loader](https://github.com/open-mapple/mapple_loader/blob/c716e66bb5f742caed897a6b8751cd95e1b1fb00/mtk/loader/mtkloader.c#L1-L42) is explicitly for the realme 8i and MT6781. It assumes a contiguous XNU range at `0xc0000000` with length `0x7fffc000`, marks `SOC_IS_MT6781`, and places the system image relative to that range. Its [entry assembly](https://github.com/open-mapple/mapple_loader/blob/c716e66bb5f742caed897a6b8751cd95e1b1fb00/mtk/loader/start.S#L1-L35) expects LK to enter it as a Linux ARM64 Image at `0x40080000`, with MMU and caches off and the DTB in `x0`. These are that board's assumptions, not a confirmed cannong LK contract. Reuse its generic Mach-O/ADT logic only after separating these board constants and entry assumptions; do not carry over its memory window.
+
+The current [Mu-Silicium status list](https://github.com/Project-Silicium/Mu-Silicium/blob/08427148f2f344615b0106922aefdfaea6f1269c/Status.md) contains no `MT6853`, `cannong`, or Redmi Note 9T entry. This check found no existing Mu-Silicium UEFI port to reuse; it does not rule out an unlisted private experiment. The phone's unlocked bootloader observation also does not prove that `fastboot boot` is implemented. No accepted in-memory boot command or LK handoff capture is available, so image delivery and safe placement stay blocked pending a reviewed MT6853 handoff path.
+
 ### MTU3 mapped diagnostic
 
 The [MT6853 device tree](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/arch/arm64/boot/dts/mediatek/mt6853.dts) places MAC at 0x11201000 and IPPC at 0x11203e00. Both share the 16 KiB page starting at 0x11200000 with xHCI. The [Linux register definitions](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/usb/mtu3/mtu3_hw_regs.h) served as a hardware reference.
