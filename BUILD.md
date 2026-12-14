@@ -43,3 +43,7 @@ Linux linked the developmental MT6853 kernel using the macOS 13.5 compilation pr
 Run `cargo run --locked -- kernel-check out/cannong-kernel` and `cargo test --locked -- --include-ignored` after export. The checker uses the object crate to require plain ARM64 MH_EXECUTE, file-backed __TEXT, and the startup and console symbols in executable __TEXT_EXEC,__text. The integration test rejects truncated, arm64e, dSYM and missing-symbol inputs. LLVM reported no undefined symbols and an LC_UNIXTHREAD PC of 0xfffffe000749f488. This virtual address is not a physical placement recommendation.
 
 This is a kernel executable only. No loader, device tree handoff, USB gadget, iOS root or on-device boot has been validated. The compiler emitted warnings and the Linux toolchain uses development signing. Keep binaries and build logs local.
+
+### Loader sizing
+
+For this Linux build, kernel-check measured a 0xfe0000 byte virtual span for cannong-kernel and 0x13a8000 for its unstripped copy. Both enter at offset 0x49b488 from __TEXT. Recalculate for every build. The span includes gaps and zero-fill across nonempty 16 KiB VM segments. A linear loader must map each segment by VM offset, copy its file-backed portion and zero its tail. A flat copy of the file cannot establish that layout. The checker requires a single ARM64 LC_UNIXTHREAD PC matching executable __start. These values exclude loader workspace, boot arguments, device tree and other payloads. Physical placement still requires the live handoff map.

@@ -6,7 +6,7 @@ use object::{
 };
 use std::process::ExitCode;
 
-fn inspect(data: &[u8]) -> Result<u64, &'static str> {
+fn inspect(data: &[u8]) -> Result<(u64, u64, u64), &'static str> {
     let image = MachOFile64::<object::Endianness>::parse(data).map_err(|e| {
         eprintln!("{e}");
         "invalid 64-bit Mach-O"
@@ -62,14 +62,65 @@ fn inspect(data: &[u8]) -> Result<u64, &'static str> {
             return Err("expected a defined kernel function");
         }
     }
-    Ok(text.address())
+    // Account for zero-fill and gaps, including the final partial file page.
+    let base = text.address();
+    let mut spans = Vec::new();
+    for segment in image.segments() {
+        let start = segment.address();
+        let size = segment.size();
+        let (_, bytes) = segment.file_range();
+        if size == 0 && bytes == 0 {
+            continue;
+        }
+        if start < base || (start | size) % 16384 != 0 || bytes > size || segment.data().is_err() {
+            return Err("invalid segment for 16 KiB loader");
+        }
+        spans.push((start, start.checked_add(size).ok_or("segment overflow")?));
+    }
+    spans.sort_unstable();
+    if spans.windows(2).any(|w| w[0].1 > w[1].0) {
+        return Err("overlapping VM segments");
+    }
+    let end = spans.last().ok_or("empty kernel")?.1;
+    let mut pc = None;
+    for cmd in image
+        .macho_load_commands()
+        .map_err(|_| "invalid commands")?
+    {
+        let cmd = cmd.map_err(|_| "invalid load command")?;
+        match cmd.cmd() {
+            object::macho::LC_MAIN | object::macho::LC_THREAD => {
+                return Err("unexpected entry command")
+            }
+            object::macho::LC_UNIXTHREAD => {
+                let raw = cmd.raw_data();
+                // ARM_THREAD_STATE64 flavor 6, 68 words. PC follows x0..28, fp, lr and sp.
+                if pc.is_some() || raw.len() != 288 || raw[8..16] != [6, 0, 0, 0, 68, 0, 0, 0] {
+                    return Err("ambiguous or invalid ARM64 thread state");
+                }
+                pc = Some(u64::from_le_bytes(raw[272..280].try_into().unwrap()));
+            }
+            _ => {}
+        }
+    }
+    let entry = pc.ok_or("missing LC_UNIXTHREAD")?;
+    if entry % 4 != 0
+        || !matches!(code.data_range(entry, 4), Ok(Some(_)))
+        || !image
+            .symbol_by_name("__start")
+            .is_some_and(|s| s.is_definition() && s.address() == entry)
+    {
+        return Err("thread PC disagrees with executable __start");
+    }
+    Ok((base, end - base, entry - base))
 }
 pub fn run(path: &std::path::Path) -> ExitCode {
     match std::fs::read(path)
         .map_err(|e| e.to_string())
         .and_then(|b| inspect(&b).map_err(str::to_owned))
     {
-        Ok(addr) => {
+        Ok((addr, span, offset)) => {
+            println!("Kernel VM span {span:#x}, entry offset {offset:#x} relative to __TEXT (no physical placement)");
             println!("ARM64 MH_EXECUTE, __TEXT at {addr:#x}, cannong startup symbols present");
             ExitCode::SUCCESS
         }
@@ -101,6 +152,18 @@ fn validate_linked_kernel() {
         (12, object::macho::MH_DSYM),
     ] {
         bad[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        assert!(inspect(&bad).is_err());
+        bad.copy_from_slice(&source);
+    }
+    for cmd in image.macho_load_commands().unwrap() {
+        let cmd = cmd.unwrap();
+        let pos = cmd.raw_data().as_ptr() as usize - source.as_ptr() as usize;
+        let delta = match cmd.cmd() {
+            object::macho::LC_UNIXTHREAD => 272,
+            object::macho::LC_SEGMENT_64 if cmd.raw_data()[8..19] == *b"__TEXT_EXEC" => 32,
+            _ => continue,
+        };
+        bad[pos + delta] ^= 4;
         assert!(inspect(&bad).is_err());
         bad.copy_from_slice(&source);
     }
