@@ -26,6 +26,15 @@ unsigned timer_intid(void) { return MAPPLE_VTIMER_INTID; }
 C
     file "$out/$soc.o"
 done
+cc -std=c11 -Wall -Wextra -Werror -Iinclude -x c -c -o "$out/fts8719-abi.o" - <<'C'
+#include <stddef.h>
+#include "cannong_fts8719.h"
+_Static_assert(sizeof(struct cannong_fts8719_contact) == 8, "Rust contact ABI");
+_Static_assert(offsetof(struct cannong_fts8719_contact, x) == 2, "contact x ABI");
+_Static_assert(offsetof(struct cannong_fts8719_contact, y) == 4, "contact y ABI");
+_Static_assert(offsetof(struct cannong_fts8719_frame, contacts) == 2, "frame contacts ABI");
+_Static_assert(sizeof(struct cannong_fts8719_frame) == 82, "Rust frame ABI");
+C
 rustc --edition 2021 --target aarch64-apple-ios -C panic=abort -C no-redzone=yes -O --crate-type lib --emit=obj -o "$out/mtu3.o" src/mtu3.rs
 llvm-nm "$out/mtu3.o" | grep ' T _cannong_mtu3_snapshot'
 llvm-nm "$out/mtu3.o" | grep ' T _cannong_usb_device_descriptor'
@@ -36,6 +45,7 @@ llvm-nm "$out/mtu3.o" | grep ' T _cannong_usb_ep0_transfer_begin'
 llvm-nm "$out/mtu3.o" | grep ' T _cannong_usb_ep0_next'
 llvm-nm "$out/mtu3.o" | grep ' T _cannong_usb_ep0_tx_complete'
 llvm-nm "$out/mtu3.o" | grep ' T _cannong_usb_ep0_dataend_complete'
+llvm-nm "$out/mtu3.o" | grep ' T _cannong_fts8719_parse'
 if llvm-nm -u "$out/mtu3.o" | grep .; then
     echo 'Unexpected runtime dependencies' >&2
     exit 1

@@ -6,6 +6,8 @@ use core::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 
 #[path = "usb.rs"]
 pub mod usb;
+#[path = "fts8719.rs"]
+pub mod fts8719;
 
 static LAST: AtomicI32 = AtomicI32::new(-5);
 

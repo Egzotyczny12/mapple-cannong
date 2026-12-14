@@ -65,3 +65,11 @@ The mapped path checks SSUSB and xHCI gate status (-8), AP DMA (-9), then USBPLL
 The development kernel checks mp_usblink after kprintf initialization and before serial stage replay. Only mode 1 and a four-byte /chosen/cannong-usb-powered-owned value of 1 together permit a sample. This property would require a loader that has independently verified exclusive peripheral ownership and stable regulator, PHY, clocks and mapping access through the sample. No current loader supplies it. Do not set it based on Android or recovery observations. The default configuration keeps mp_usblink=0.
 
 The XNU adapter uses ml_io_map_with_prot with VM_PROT_READ for three permanent device pages. The Rust probe checks both inputs before invoking the mapper. Failure to map a page stops the sequence. Stage 21 records a missing grant or the start of sampling. Stage 22 records completion or refusal. A panic during an MMIO read could leave only stage 21. No interrupt handler, gadget endpoints, clock writes or PHY programming are enabled.
+
+## Touch report decoder
+
+The pure Rust FTS8719-family report decoder is compiled into the development kernel and exports `cannong_fts8719_parse` for a future SPI/input adapter. Its layout follows the pinned Xiaomi kernel reference: a 63-byte report, status nibble `0x9`, ten six-byte point slots, the `0xEF` firmware-recovery marker, and the 10-point limit. Coordinates, event phase, ID, pressure and area are decoded; no SPI transfer, IRQ handling, or input event delivery is implemented. The Xiaomi/FocalTech Linux GPL-2.0 driver is a protocol reference only; none of its code is copied or linked.
+
+The C header ABI is guarded by compile-time size and offset assertions, and the no-std Rust object build checks that the exported symbol has no Rust runtime dependency. The full XNU development build linked that symbol, but no phone boot or touch report was observed. Touch operation remains unverified.
+
+Source: [pinned FocalTech read/parse path](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/input/touchscreen/fts8719/focaltech_core.c#L619-L717), [report layout constants](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/input/touchscreen/fts8719/focaltech_core.h#L73-L95).
