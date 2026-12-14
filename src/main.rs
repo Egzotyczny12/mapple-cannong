@@ -1,4 +1,5 @@
 //! Host-only dispatcher. Upstream commands own all protocol and format handling.
+mod handoff;
 mod kernel;
 mod memory;
 #[cfg(test)]
@@ -41,6 +42,8 @@ enum Action {
     KernelCheck { path: std::path::PathBuf },
     /// Audit local cannong recovery evidence without selecting load addresses.
     Memory { evidence: std::path::PathBuf },
+    /// Validate a complete local LK-to-XNU handoff report without approving a boot.
+    HandoffCheck { report: std::path::PathBuf },
     /// Pass capture or decode arguments to the selected backend.
     BootLog(Forward),
     /// Follow the native USB console or read hosted logs.
@@ -73,6 +76,7 @@ fn route(cli: Cli) -> Result<Command, &'static str> {
         (_, Pram { .. }) => return Err("PRAM decoding is local"),
         (_, KernelCheck { .. }) => return Err("kernel check is local"),
         (_, Memory { .. }) => return Err("memory audit is local"),
+        (_, HandoffCheck { .. }) => return Err("handoff report check is local"),
         (Native, BootLog(f)) => cmd.arg("bootlog").args(f.args),
         (Hosted, BootLog(f)) => cmd.args(["phone", "log"]).args(f.args),
         (Native, Ctl(f)) => cmd.arg("ctl").args(f.args),
@@ -185,6 +189,9 @@ fn main() -> ExitCode {
     }
     if let Action::Memory { evidence } = &cli.action {
         return memory::run(evidence);
+    }
+    if let Action::HandoffCheck { report } = &cli.action {
+        return handoff::run(report);
     }
     let preview = cli.dry_run;
     if let Action::Panic {

@@ -33,6 +33,8 @@ Run `rustup target add aarch64-apple-ios`, then `scripts/check-board.sh /path/to
 
 Run `cargo test --locked` for host checks. Run `cargo run --locked -- memory /path/to/evidence.json` against the local recovery observation described in [the platform notes](PLATFORM.md). A recognized snapshot returns 2 because it cannot establish a safe load window.
 
+For a future complete loader capture, use `cargo run --locked -- handoff-check /path/to/handoff.json`. The required fields and limits are in [the handoff report format](docs/HANDOFF-REPORT.md). The checker validates internal range consistency only; it does not select or approve a boot placement.
+
 ## Kernel development
 
 Place the two [pinned repositories](REFS.md) in a sibling directory named `port-references` as `mapple_build` and `xnu_kernel_mediatek_common`. To use another directory set `CANNONG_REFS` to an absolute path. Git must have both commits locally. The script stages their Git archives in a temporary tree and applies the patches there.

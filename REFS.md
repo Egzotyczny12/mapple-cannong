@@ -8,14 +8,16 @@ After the fastboot query, `fastboot reboot recovery` returned `OKAY` and ADB rec
 
 ## Current read-only hardware recheck (2026-12-14)
 
-ADB currently sees the phone in `recovery`. Direct `getprop` reads returned
-`ro.product.model=Redmi Note 9T`, `ro.product.device=cannon`,
-`ro.product.name=fox_cannon`, and `ro.soc.model=mt6853`; `ro.board.platform`
-and `ro.boot.hardware` also report `mt6853`. This differs from the earlier
-Android 15 capture where `ro.soc.model` was empty. The bootloader query still
-reports `product=cannong`; keep `cannong` as this port's codename and record
-the recovery properties as reported rather than treating those names as
-interchangeable.
+ADB currently sees the phone in `recovery`. The direct `getprop` reads in this
+session returned `ro.product.model=Redmi Note 9T`, `ro.product.device=cannon`,
+and an empty `ro.soc.model`. An earlier recovery capture recorded
+`ro.soc.model=mt6853` alongside `ro.board.platform=mt6853` and
+`ro.boot.hardware=mt6853`; the observations disagree, so preserve the exact
+context of each property instead of relying on `ro.soc.model` as the SoC
+identifier. That earlier capture also reported `ro.product.name=fox_cannon`.
+The bootloader query reported `product=cannong`; keep `cannong` as this port's
+codename and do not treat it as interchangeable with the recovery product
+property `cannon`.
 
 The live CPU info lists eight ARMv8 cores: six with part `0xd05` and two with
 part `0xd0b`. The pinned [MT6853 Linux device tree](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/arch/arm64/boot/dts/mediatek/mt6853.dts)

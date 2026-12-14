@@ -12,6 +12,22 @@ The archived local observation is loader/mapple/boot/evidence.json at 8c6999eadc
 
 Before a boot image can use a load window, capture the loader's actual memory and reservation handoff including its stack, heap, payload, device tree and dynamic allocations. Android 15 shell access to `/proc/iomem` and the live memory property was denied. A read-only recovery shell is accessible, but its `/proc/iomem` and DT still do not expose the active dynamic-CMA base or the fastboot/LK handoff. Do not infer free RAM from this recovery snapshot.
 
+### LK handoff report checker
+
+`cannongctl handoff-check` now accepts the versioned format in
+[`docs/HANDOFF-REPORT.md`](docs/HANDOFF-REPORT.md). It requires a complete,
+disjoint ownership map across the live DRAM extents, exact assignments for all
+dynamic requests, the loader image/stack/heap, initrd and FDT, the XNU segments,
+ADT and boot arguments, and the LK and XNU entry registers. It rejects gaps,
+overlaps, unresolved allocations and entry pointers that disagree with the
+captured ranges.
+
+There is no live LK report to feed it. The current connected session is recovery
+ADB, whose property check returned `ro.product.model=Redmi Note 9T`,
+`ro.product.device=cannon`, and an empty `ro.soc.model`. The recovery kernel's
+memory view cannot establish LK ownership. The checker only validates internal
+consistency and does not approve or select a physical load address.
+
 ## USB
 
 Read-only Android inspection resolved musb-hdrc to the platform device 11201000.mtu3_0 and its driver mtu3_phone. The 2026-12-14 recovery log reports U3 IP 0x20180724, 36-bit DMA enabled, and eight TX/RX endpoints; the active link negotiated high speed. The recovery DT gives `mediatek,mt6853-mtu3`, `dr_mode=otg`, four named clocks and `port0_phy`; it has no `iommus` or `dma-ranges` property, and sysfs exposes no IOMMU group for the platform device. This is evidence against a standard MTU3 IOMMU attachment, but does not rule out other SoC address translation. The diagnostic uses register definitions from drivers/usb/mtu3/mtu3_hw_regs.h at the Linux revision in REFS.md as a hardware reference only. The caller must establish clock and mapping ownership first. The reader ABI takes two unsigned 32-bit arguments (bank, byte offset) and returns a signed 64-bit value, negative on failure. Bank 0 is IPPC and bank 1 is the device MAC. The probe checks power, reset and VBUS before requesting the raw speed field. No callback is installed on hardware. No MMIO or USB packet was sent by this diagnostic.
