@@ -39,6 +39,76 @@ root.children = [chosen]
 blob = pack.adt.serialize(root)
 
 
+def check_fdt(shim):
+    """Run the pinned shim parser only on dtc-generated, host-local fixtures."""
+    import ctypes as c
+    import mmap
+    import shutil
+
+    dtc = shutil.which("dtc") or "out/dtc/usr/bin/dtc"
+    subprocess.run(["cc", "-shared", "-fPIC", "fdt.c", "holes.c", "-o", "parser.so"],
+                   cwd=shim, check=True)
+    lib = c.CDLL(str((shim / "parser.so").resolve()))
+    word = c.c_uint64
+    pair = word * 2
+    spans = (pair * 48)()
+    lib.fdt_chosen_u64.argtypes = [c.c_void_p, c.c_char_p, c.POINTER(word)]
+    lib.fdt_reserved.argtypes = [c.c_void_p, c.POINTER(pair), c.c_int]
+    lib.mem_holes.argtypes = [c.c_void_p, word, word, word, word, c.POINTER(pair)]
+    initrd = hardware["recovery_initrd"]
+    start, stop = initrd["start"], initrd["end_exclusive"]
+    fixed = hardware["fixed_reservations"]
+    expected = sorted((r["base"], r["base"] + r["size"]) for r in fixed)
+    nodes = [f'block@{a:x} {{ reg = /bits/ 64 <{a} {b-a}>; }};' for a, b in expected]
+    nodes += [f'dynamic{i} {{ size = /bits/ 64 <{r["size"]}>; }};'
+              for i, r in enumerate(hardware["dynamic_reservations"])]
+
+    def fixture(width, a, b):
+        source = f"""/dts-v1/;
+        / {{
+            #address-cells = <2>;
+            #size-cells = <2>;
+            chosen {{
+                linux,initrd-start = /bits/ {width} <{a}>;
+                linux,initrd-end = /bits/ {width} <{b}>;
+            }};
+            reserved-memory {{
+                #address-cells = <2>;
+                #size-cells = <2>;
+                ranges;
+                {' '.join(nodes)}
+            }};
+        }};"""
+        raw = subprocess.check_output([dtc, "-I", "dts", "-O", "dtb"], input=source.encode())
+        storage = mmap.mmap(-1, len(raw))
+        storage[:] = raw
+        return (c.c_char * len(raw)).from_buffer(storage)
+
+    for width, a, b in [(64, start + 2**32, stop + 2**32), (16, 1, 2),
+                        (initrd["property_bytes"] * 8, start, stop)]:
+        tree = fixture(width, a, b)
+        for key, value in [(b"linux,initrd-start", a), (b"linux,initrd-end", b)]:
+            out = word()
+            ok = lib.fdt_chosen_u64(tree, key, c.byref(out))
+            assert ok == (width in (32, 64))
+            if ok:
+                assert out.value == value
+    assert lib.fdt_reserved(tree, spans, len(expected)-1) == -1
+    n = lib.fdt_reserved(tree, spans, len(spans))
+    assert n == len(expected) and sorted(map(tuple, spans[:n])) == expected
+    # The host pointer is outside simulated DRAM. No physical DTB is modeled.
+    limit = base + dram["size"]
+    assert c.addressof(tree) > limit
+    n = lib.mem_holes(tree, start, stop, base, limit, spans)
+    assert 0 < n <= len(spans)
+    holes = list(map(tuple, spans[:n]))
+    assert all(base <= a < b <= limit and (a | b) % 16384 == 0 for a,b in holes)
+    assert all(x[1] < y[0] for x,y in zip(holes, holes[1:]))
+    for lo_addr, hi_addr in expected + [(start, stop)]:
+        assert any(a <= lo_addr and b >= hi_addr for a,b in holes)
+    print(f"Shim FDT: {len(expected)} fixed ranges and initrd covered by {n} merged holes")
+
+
 def measure_reference(tmp):
     """Link the SPACED reference for sizing only. Never run or emit a raw Image."""
     repo = Path("../port-references/mapple_loader").resolve()
@@ -52,6 +122,7 @@ def measure_reference(tmp):
         if name.endswith((".h", ".c", ".S", ".ld")):
             (shim / name).write_bytes(subprocess.check_output(
                 ["git", "-C", repo, "show", f"{pinned}:shim/{name}"]))
+    check_fdt(shim)
     loader = subprocess.check_output(
         ["git", "-C", repo, "show", pinned + ":mtk/loader/mtkloader.c"], text=True)
     kernel_pa = next(int(line.split()[2].removesuffix("ULL"), 0)
