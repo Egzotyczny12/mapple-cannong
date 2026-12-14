@@ -45,11 +45,16 @@ UFS revision from the marketing SKU.
 
 The input device is named `fts_ts`, attached to SPI4 device `spi4.0`; its
 device node reports `xiaomi,spi-for-tp` and binds to `touch_xsfer`. This
-confirms a FocalTech SPI touch path. The pinned [cannon_defconfig](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/arch/arm64/configs/cannon_defconfig#L485-L487)
-enables `CONFIG_TOUCHSCREEN_FTS8719`; that driver's [core](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/input/touchscreen/fts8719/focaltech_core.c#L63-L66)
-uses input name `fts_ts`, matching the recovery observation. Its [config](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/input/touchscreen/fts8719/focaltech_config.h#L127-L130)
-sets `FTS_CHIP_TYPE=_FT8719`, which strongly identifies the configured
-controller family. No live chip-ID read confirms the physical part or revision.
+confirms a FocalTech SPI touch path. The read-only sysfs attribute
+`/sys/devices/platform/ts_focal/fts_driver_info` reported FocalTech driver
+version `V3.2.3 20201030`, resolution 1080 × 2340, 10 touch points, and live
+IC ID `0x872b`. The pinned [cannon_defconfig](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/arch/arm64/configs/cannon_defconfig#L485-L487)
+enables `CONFIG_TOUCHSCREEN_FTS8719`; its [config](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/input/touchscreen/fts8719/focaltech_config.h#L127-L130)
+sets `FTS_CHIP_TYPE=_FT8719`, and the [chip map](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/input/touchscreen/fts8719/focaltech_common.h#L58-L61)
+recognizes ID `0x87 0x2b`. The [sysfs show function](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/input/touchscreen/fts8719/focaltech_ex_fun.c#L952-L977)
+prints cached probe data; it performs no SPI transfer when read. This confirms
+the live controller ID and FTS8719 driver family; no further silicon revision
+is exposed.
 Recovery I2C enumeration also exposes `aw87519_pa` at `6-0058` and
 `aw87359_pa` at `6-0059`. The pinned Linux [MT6853/MT6359 machine driver](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/sound/soc/mediatek/mt6853/mt6853-mt6359.c)
 uses those amp families. The [MT6853 device tree](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/arch/arm64/boot/dts/mediatek/mt6853.dts#L2901-L2916)
@@ -92,7 +97,7 @@ All GitHub entries below use main unless labelled otherwise. These are reference
 
 1. Confirm all memory exclusions, clocks, GICv3 and PSCI on MT6853 before placing an image. The [Narzo 30 Pro](https://hackios.appaiproxy.com/device/realme-narzo-30-pro) matches the SoC. Tracker reports touch, partial boot and broken GPU. No reusable XNU source was listed there.
 2. Keep the console visible on the inherited framebuffer. The realme device.conf uses an unrelated touch driver and writable storage. Do not boot those defaults. Identify the active J22 panel before DSI initialization.
-3. Build read-only UFS diagnostics, then validate the configured FTS8719-family SPI input and buttons. Read the controller ID before choosing a touch protocol. No writing logs to userdata. iOSPlus10 patch 0367 assumes its own UFS layout. Patch 0360 needs a panic-safe polling transport. Mapple bsd/dev/usb_link.c targets MT6781 MUSB, whereas cannong uses MTU3. Port the transport before enabling UDP 5140 logging or 5141 control. Neither is operational yet; [docs/USB-DEBUG-PORT.md](docs/USB-DEBUG-PORT.md) records the controller gap and implementation gates.
+3. Build read-only UFS diagnostics, then use the observed FTS8719-family ID `0x872b` to guide the native SPI input path and validate it with buttons. No writing logs to userdata. iOSPlus10 patch 0367 assumes its own UFS layout. Patch 0360 needs a panic-safe polling transport. Mapple bsd/dev/usb_link.c targets MT6781 MUSB, whereas cannong uses MTU3. Port the transport before enabling UDP 5140 logging or 5141 control. Neither is operational yet; [docs/USB-DEBUG-PORT.md](docs/USB-DEBUG-PORT.md) records the controller gap and implementation gates.
 4. Establish CPU rendering. The [realme 8i](https://hackios.appaiproxy.com/device/realme-8i) reports working Metal, audio, battery, modem and camera. Its G57 MC2 differs from MC3. Compare driver/metal, driver/vmg_air.c, driver/isa, docs/uapi.md and the MappleGPU kernel interface. See also [viva-gpu by Nicola Leone Ciardi - https://github.com/Nik300/viva-gpu](https://github.com/Nik300/viva-gpu). Review GPL-3.0-or-later additional attribution terms and NOTICE before any import. Keep APSL and MIT notices on kernel sources.
 5. Check HEVC separately for white snapshots. OneiOS kernel/patches/oneios-hosted/codec and runtime/bridges/encoder depend on Android MediaCodec. Native XNU cannot assume an Android host. Record Metal failures, memory pressure and GPU faults separately.
 6. Use the MT6853 CONSYS/AXI WLAN configuration as the radio hardware reference, then identify the populated ADIE before adapting Wi-Fi or Bluetooth. Confirm the amplifier and codec path before audio work. Test battery, thermal, radio and camera independently. No iOS subsystem has been proven on this phone.
