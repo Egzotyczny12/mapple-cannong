@@ -116,6 +116,8 @@ headers)
     ;;
 build)
     "$root/scripts/mtu3-object.sh" "$work/xnu/cannong_mtu3.o"
+    # Keep the C/C++ ABI declaration sourced from this repository's public header.
+    cp "$root/include/cannong_fts8719.h" "$work/xnu/iokit/Kernel/arm/hid/cannong_fts8719.h"
     mkdir -p "$work/hostbin"
     command -v gawk >/dev/null || { echo "GNU awk required to generate init_sysent.c" >&2; exit 1; }
     ln -sf "$(command -v gawk)" "$work/hostbin/awk"

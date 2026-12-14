@@ -66,33 +66,45 @@ The development kernel checks mp_usblink after kprintf initialization and before
 
 The XNU adapter uses ml_io_map_with_prot with VM_PROT_READ for three permanent device pages. The Rust probe checks both inputs before invoking the mapper. Failure to map a page stops the sequence. Stage 21 records a missing grant or the start of sampling. Stage 22 records completion or refusal. A panic during an MMIO read could leave only stage 21. No interrupt handler, gadget endpoints, clock writes or PHY programming are enabled.
 
-## Touch report decoder
+## FTS8719 touch path
 
-The pure Rust FTS8719-family report decoder exports `cannong_fts8719_parse` for a prepared 63-byte FocalTech report buffer and `cannong_fts8719_decode_wire` for raw SPI response bytes. The wire entry point validates the 62-byte report plus the two-byte little-endian CRC-16/Kermit trailer, restores the driver's leading `0x01` software marker, and decodes the status nibble `0x9`, ten six-byte point slots, `0xEF` firmware-recovery marker, and 10-point limit. Coordinates, event phase, ID, pressure and area are decoded; no SPI transfer, IRQ handling, or input event delivery is implemented. The Xiaomi/FocalTech Linux GPL-2.0 driver is a protocol reference only; none of its code is copied or linked.
+The pure Rust FTS8719-family report decoder exports `cannong_fts8719_parse` for a prepared 63-byte FocalTech report buffer and `cannong_fts8719_decode_wire` for raw SPI response bytes. The wire entry point validates the 62-byte report plus the two-byte little-endian CRC-16/Kermit trailer, restores the driver's leading `0x01` software marker, and decodes the status nibble `0x9`, ten six-byte point slots, `0xEF` firmware-recovery marker, and 10-point limit. Coordinates, event phase, ID, pressure and area are decoded; this module itself performs no SPI access or input delivery. The Xiaomi/FocalTech Linux GPL-2.0 driver is a protocol reference only; none of its code is copied or linked.
 
-The C header ABI is guarded by compile-time size and offset assertions, and the no-std Rust object build checks that both exported symbols have no Rust runtime dependency. `make linux-build` completed after adding the wire decoder; the unstripped ARM64 Mach-O kernel contains both symbols in executable text. Its local SHA-256 is `5ba598ca81b4a8c92887a1e8612d2ef901c910c903068b6667e02ba9bea0054f`; the build's `cannongctl kernel-check` reports the kernel entry and startup symbols but explicitly gives no physical placement. No phone boot or touch report was observed. Touch operation remains unverified.
+The shared C header ABI is guarded by size and offset assertions. The no-std Rust object has no Rust runtime dependency. The decoder remains the only report parser; XNU calls it through the C ABI.
 
 Source: [pinned FocalTech read/parse path](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/input/touchscreen/fts8719/focaltech_core.c#L619-L717), [report layout constants](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/input/touchscreen/fts8719/focaltech_core.h#L73-L95).
 
-The next driver can reuse the common kernel's `MappleHIDTouch` event service:
-an FTS I/O Kit driver can decode a validated report and send each contact's
-down/move/up state through `touch(finger, down, x, y)`. The existing
-`ILI7807S.cpp` uses the same service with a different chip protocol and GPIO
-transport; its report handling and firmware commands do not apply to FTS8719.
-`MappleHIDTouch` currently normalizes around 1080 × 2400. Cannong's live panel
-is 1080 × 2340, so make the panel geometry configurable before emitting
-coordinates to iOS.
+Patch `0012-cannong-fts8719-gpio-spi.patch` adds `CannongFTS8719`, an IOKit
+service built on `MappleHIDTouch`. It reads the 62-byte report and CRC through
+GPIO software SPI: CS0 on GPIO98, MOSI GPIO13, MISO GPIO12 and clock GPIO97.
+It sends `0x3f`, keeps CS asserted for the 30 μs gap, clocks 64 response bytes,
+then waits 150 μs after raising CS. The bit clock has a 1 μs half-period delay;
+its actual rate also depends on MMIO latency. Mode 0 is assumed from Linux's
+default SPI mode and still needs device verification. The driver scales the panel's
+1080 × 2340 coordinate grid to Mapple's 1080 × 2400 input range and dispatches
+down, move and up events. It does not log report bytes or coordinates.
 
-The live read-only recovery tree reports FTS IRQ on GPIO 14 / MT EINT 14 and
-reset on GPIO 15. The pinned Linux FTS driver uses a falling-edge one-shot IRQ.
-The controller is SPI4 at `0x11018000`; its touch child uses chip-select 0,
-9 MHz maximum, and a 30 μs delay after the first transfer byte. A complete
-read validates the two-byte trailer using FocalTech's `crckermit` variant
-(reflected polynomial `0x8408`, initial `0xffff`, no final xor) before decoding its 63-byte
-report buffer. This port has not mapped SPI4, GPIO or EINT in XNU, sent an SPI
-transaction, reset the controller, or delivered a HID event. The first
-hardware integration must only read the already-running controller; firmware
-download or reset sequencing needs separate evidence and review.
+`CannongFTS8719::start` returns before mapping GPIO unless `mp_fts=1` and the
+GPIO node has a four-byte `cannong-fts-gpio-owned=1` grant. The loader must
+only provide this after verifying exclusive ownership of GPIO12/13/97/98,
+GPIO14 input, panel power and a running FTS firmware. No current loader grants
+it. The class uses a 1 ms timer to poll the active-low GPIO14 line because the
+EINT route is not yet attached to the touch service; this can miss short
+pulses. It leaves GPIO15 reset untouched and does not send firmware or other
+commands. Whether the controller firmware is running at native handoff is
+unknown.
+
+This is a guarded, unverified GPIO transport, not the MTK hardware SPI/DMA
+path. It has not been booted, changed pin muxes, clocked the touch controller,
+or delivered an event on the phone. The bit order, line timing, firmware state,
+polling behavior and coordinate orientation still need device evidence. The
+unstripped ARM64 Mach-O kernel built on 2026-12-14 has SHA-256
+`1154772e3d249dc75d14bc131a4325f986d8f6fae730004b8d0a0811e7089e9a`; its
+symbols include `CannongFTS8719::start` and the Rust wire decoder. The kernel
+checker reports no physical placement. Touch remains unknown until a safe
+loader handoff and a captured phone event.
+
+Sources: [pinned FTS SPI framing and CRC](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/input/touchscreen/fts8719/focaltech_spi.c#L39-L105), [FTS report read](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/input/touchscreen/fts8719/focaltech_core.c#L575-L666), [SPI4 device tree node](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/arch/arm64/boot/dts/mediatek/mt6853.dts#L5655-L5664), and [MT6853 SPI4 pin functions](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/pinctrl/mediatek/pinctrl-mtk-mt6853.h#L163-L180).
 
 The pinned MT6853 DT routes the pin controller's EINT output to GIC SPI 212;
 MT6853 exposes 128 AP EINT lines. Cannong patch `0009-mt6853-eint.patch`

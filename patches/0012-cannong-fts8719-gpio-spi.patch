@@ -1,0 +1,359 @@
+diff --git a/iokit/Kernel/arm/hid/CannongFTS8719.cpp b/iokit/Kernel/arm/hid/CannongFTS8719.cpp
+new file mode 100644
+index 0000000..1836332
+--- /dev/null
++++ b/iokit/Kernel/arm/hid/CannongFTS8719.cpp
+@@ -0,0 +1,325 @@
++/*
++ * FTS8719-family report path for Redmi Note 9T (cannong).
++ *
++ * The MTK Linux controller uses DMA for this 68-byte FTS transaction. This
++ * first XNU path clocks the same 0x3f request through SPI4's GPIO pins instead,
++ * so it needs no DMA mapping or SPI controller initialization. It does not
++ * reset the panel or send firmware/commands. GPIO mux changes and report reads
++ * are disabled until both mp_fts=1 and the loader's 4-byte
++ * cannong-fts-gpio-owned=1 grant are present.
++ *
++ * FTS framing and pin assignments were derived from the pinned GPL Linux
++ * sources in REFS.md; no Linux driver code is copied here.
++ */
++#include <pexpert/arm64/board_config.h>
++
++#if defined(MT6853)
++#include <IOKit/IOLib.h>
++#include <IOKit/IOService.h>
++#include <IOKit/IOTimerEventSource.h>
++#include <IOKit/IOWorkLoop.h>
++#include <IOKit/IOMemoryDescriptor.h>
++#include <pexpert/pexpert.h>
++
++#include "MappleHIDTouch.h"
++#include "cannong_fts8719.h"
++
++#define GPIO_DIR_SET            0x004
++#define GPIO_DIR_CLR            0x008
++#define GPIO_DOUT_SET           0x104
++#define GPIO_DOUT_CLR           0x108
++#define GPIO_DIN                0x200
++#define GPIO_MODE_8_15          0x310
++#define GPIO_MODE_96_103        0x3c0
++#define GPIO_PHYS               0x10005000
++#define GPIO_MAP_SIZE           0x1000
++
++#define FTS_MOSI                13
++#define FTS_MISO                12
++#define FTS_CLK                 97
++#define FTS_CS                  98
++#define FTS_INT                 14
++#define FTS_MAX_X               1079
++#define FTS_MAX_Y               2339
++#define LOGICAL_MAX_Y           2399
++#define BIT_HALF_PERIOD_US      1
++#define REPORT_POLL_MS          1
++#define FTS_RESPONSE_BYTES      CANNONG_FTS8719_WIRE_BYTES
++#define MAX_BAD_LOGS            16
++
++class CannongFTS8719 : public MappleHIDTouch {
++	OSDeclareDefaultStructors(CannongFTS8719);
++
++public:
++	virtual bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
++	virtual void free(void) APPLE_KEXT_OVERRIDE;
++	virtual IOWorkLoop *getWorkLoop(void) const APPLE_KEXT_OVERRIDE;
++
++private:
++	static void timerFired(OSObject *owner, IOTimerEventSource *sender);
++	void poll(void);
++	void configurePins(void);
++	bool readWire(uint8_t *wire);
++	uint8_t transferByte(uint8_t value);
++	void pinMode(uint32_t pin, uint32_t function);
++	void pinSet(uint32_t pin, bool high);
++	uint32_t pinGet(uint32_t pin);
++	void setDirection(uint32_t pin, bool output);
++	void liftAll(void);
++	static bool hasGrant(IOService *provider);
++
++	inline uint32_t rd32(uint32_t offset)
++	{
++		return *(volatile uint32_t *)(fGPIO + offset);
++	}
++	inline void wr32(uint32_t offset, uint32_t value)
++	{
++		*(volatile uint32_t *)(fGPIO + offset) = value;
++		__asm__ volatile ("dsb sy" ::: "memory");
++	}
++
++	IOMemoryMap       *fGPIOMap;
++	IOWorkLoop        *fWorkLoop;
++	IOTimerEventSource *fTimer;
++	vm_offset_t        fGPIO;
++	uint32_t           fDownMap;
++	uint32_t           fBadReports;
++	uint32_t           fBadLogged;
++	uint32_t           fReports;
++};
++
++OSDefineMetaClassAndStructors(CannongFTS8719, MappleHIDTouch);
++
++IOWorkLoop *
++CannongFTS8719::getWorkLoop(void) const
++{
++	return fWorkLoop;
++}
++
++bool
++CannongFTS8719::hasGrant(IOService *provider)
++{
++	uint32_t enabled = 0;
++	OSData *owned = OSDynamicCast(OSData, provider->getProperty("cannong-fts-gpio-owned"));
++	return PE_parse_boot_argn("mp_fts", &enabled, sizeof(enabled)) && enabled == 1 &&
++	    owned != NULL && owned->getLength() == sizeof(uint32_t) &&
++	    owned->getBytesNoCopy() != NULL &&
++	    *(const uint32_t *)owned->getBytesNoCopy() == 1;
++}
++
++bool
++CannongFTS8719::start(IOService *provider)
++{
++	if (!hasGrant(provider)) {
++		IOLog("TOUCH: FTS8719 left untouched (mp_fts / GPIO ownership grant closed)\n");
++		return false;
++	}
++
++	fGPIOMap = provider->mapDeviceMemoryWithIndex(0);
++	if (fGPIOMap == NULL) {
++		IOLog("TOUCH: cannot map MT6853 GPIO registers\n");
++		return false;
++	}
++	if (fGPIOMap->getPhysicalAddress() != (IOPhysicalAddress)GPIO_PHYS ||
++	    fGPIOMap->getLength() < GPIO_MAP_SIZE || fGPIOMap->getVirtualAddress() == 0) {
++		IOLog("TOUCH: refusing unexpected GPIO map pa=%llx len=%llx\n",
++		    (unsigned long long)fGPIOMap->getPhysicalAddress(),
++		    (unsigned long long)fGPIOMap->getLength());
++		fGPIOMap->release();
++		fGPIOMap = NULL;
++		return false;
++	}
++	fGPIO = (vm_offset_t)fGPIOMap->getVirtualAddress();
++
++	fWorkLoop = IOWorkLoop::workLoop();
++	fTimer = IOTimerEventSource::timerEventSource(this, &CannongFTS8719::timerFired);
++	if (fWorkLoop == NULL || fTimer == NULL ||
++	    fWorkLoop->addEventSource(fTimer) != kIOReturnSuccess) {
++		IOLog("TOUCH: no FTS work loop or polling timer\n");
++		return false;
++	}
++	if (!MappleHIDTouch::start(provider)) {
++		return false;
++	}
++
++	configurePins();
++	fTimer->setTimeoutMS(REPORT_POLL_MS);
++	IOLog("TOUCH: FTS8719 report polling armed (1 us half-period, 1 ms IRQ-line poll); "
++	    "no panel reset or firmware writes\n");
++	return true;
++}
++
++void
++CannongFTS8719::free(void)
++{
++	if (fTimer != NULL) {
++		fTimer->cancelTimeout();
++		if (fWorkLoop != NULL) {
++			fWorkLoop->removeEventSource(fTimer);
++		}
++	}
++	OSSafeReleaseNULL(fTimer);
++	OSSafeReleaseNULL(fGPIOMap);
++	MappleHIDTouch::free();
++	OSSafeReleaseNULL(fWorkLoop);
++}
++
++void
++CannongFTS8719::pinMode(uint32_t pin, uint32_t function)
++{
++	uint32_t offset = pin < 16 ? GPIO_MODE_8_15 : GPIO_MODE_96_103;
++	uint32_t shift = pin < 16 ? (pin - 8) * 4 : (pin - 96) * 4;
++	uint32_t value = rd32(offset);
++	wr32(offset, (value & ~(0xfu << shift)) | ((function & 0xfu) << shift));
++}
++
++void
++CannongFTS8719::pinSet(uint32_t pin, bool high)
++{
++	uint32_t bank = 0x10 * (pin / 32);
++	uint32_t bit = 1u << (pin % 32);
++	wr32((high ? GPIO_DOUT_SET : GPIO_DOUT_CLR) + bank, bit);
++}
++
++uint32_t
++CannongFTS8719::pinGet(uint32_t pin)
++{
++	uint32_t bank = 0x10 * (pin / 32);
++	return (rd32(GPIO_DIN + bank) >> (pin % 32)) & 1;
++}
++
++void
++CannongFTS8719::setDirection(uint32_t pin, bool output)
++{
++	uint32_t bank = 0x10 * (pin / 32);
++	uint32_t bit = 1u << (pin % 32);
++	wr32((output ? GPIO_DIR_SET : GPIO_DIR_CLR) + bank, bit);
++}
++
++/* Load safe inactive levels before exposing the GPIO output latches on pads. */
++void
++CannongFTS8719::configurePins(void)
++{
++	pinSet(FTS_CS, true);
++	pinSet(FTS_CLK, false);
++	pinSet(FTS_MOSI, false);
++	setDirection(FTS_CS, true);
++	setDirection(FTS_CLK, true);
++	setDirection(FTS_MOSI, true);
++	setDirection(FTS_MISO, false);
++	pinMode(FTS_CS, 0);
++	pinMode(FTS_CLK, 0);
++	pinMode(FTS_MOSI, 0);
++	pinMode(FTS_MISO, 0);
++}
++
++/* Mode 0, MSB first. The delay keeps the software clock below the panel's
++ * documented 9 MHz ceiling; the actual rate also includes MMIO latency. */
++uint8_t
++CannongFTS8719::transferByte(uint8_t value)
++{
++	uint8_t received = 0;
++	for (int bit = 7; bit >= 0; bit--) {
++		pinSet(FTS_MOSI, ((value >> bit) & 1) != 0);
++		IODelay(BIT_HALF_PERIOD_US);
++		pinSet(FTS_CLK, true);
++		IODelay(BIT_HALF_PERIOD_US);
++		received = (uint8_t)((received << 1) | pinGet(FTS_MISO));
++		pinSet(FTS_CLK, false);
++	}
++	return received;
++}
++
++/* FocalTech's 0x3f data package: hold CS across a 30 us gap after the command,
++ * then clock 62 report bytes and the 2-byte CRC trailer. */
++bool
++CannongFTS8719::readWire(uint8_t *wire)
++{
++	if (wire == NULL || fGPIO == 0) {
++		return false;
++	}
++	pinSet(FTS_CLK, false);
++	pinSet(FTS_CS, false);
++	IODelay(1);
++	(void)transferByte(0x3f);
++	IODelay(30);
++	for (uint32_t i = 0; i < FTS_RESPONSE_BYTES; i++) {
++		wire[i] = transferByte(0x00);
++	}
++	pinSet(FTS_CS, true);
++	IODelay(150);
++	return true;
++}
++
++void
++CannongFTS8719::liftAll(void)
++{
++	for (uint32_t id = 0; id < CANNONG_FTS8719_MAX_TOUCHES; id++) {
++		if ((fDownMap & (1u << id)) != 0) {
++			touch((int)id, false, 0, 0);
++		}
++	}
++	fDownMap = 0;
++}
++
++void
++CannongFTS8719::poll(void)
++{
++	/* The Linux DT reports a falling-edge EINT. Until its XNU interrupt route is
++	 * available, sample the active-low pin. A short pulse can be missed. */
++	if (pinGet(FTS_INT) != 0) {
++		return;
++	}
++	uint8_t wire[FTS_RESPONSE_BYTES] = {};
++	if (!readWire(wire)) {
++		return;
++	}
++	struct cannong_fts8719_frame frame = {};
++	int32_t result = cannong_fts8719_decode_wire(wire, sizeof(wire), &frame);
++	if (result != 0) {
++		fBadReports++;
++		if (fBadLogged++ < MAX_BAD_LOGS) {
++			IOLog("TOUCH: FTS8719 report rejected (%d; %u total)\n", result, fBadReports);
++		}
++		return;
++	}
++	if (frame.event_count > CANNONG_FTS8719_MAX_TOUCHES) {
++		return;
++	}
++	for (uint32_t i = 0; i < frame.event_count; i++) {
++		const struct cannong_fts8719_contact *contact = &frame.contacts[i];
++		if (contact->id >= CANNONG_FTS8719_MAX_TOUCHES) {
++			continue;
++		}
++		uint32_t bit = 1u << contact->id;
++		if (contact->phase == 1) {
++			touch(contact->id, false, 0, 0);
++			fDownMap &= ~bit;
++		} else if (contact->phase == 0 || contact->phase == 2) {
++			if (frame.reported_points == 0) {
++				fBadReports++;
++				continue;
++			}
++			uint32_t x = contact->x > FTS_MAX_X ? FTS_MAX_X : contact->x;
++			uint32_t y = contact->y > FTS_MAX_Y ? FTS_MAX_Y : contact->y;
++			int32_t logicalY = (int32_t)((y * LOGICAL_MAX_Y + FTS_MAX_Y / 2) / FTS_MAX_Y);
++			touch(contact->id, true, (int)x, logicalY);
++			fDownMap |= bit;
++		}
++	}
++	if (frame.reported_points == 0) {
++		liftAll();
++	}
++	fReports++;
++}
++
++void
++CannongFTS8719::timerFired(OSObject *owner, IOTimerEventSource *sender)
++{
++	CannongFTS8719 *self = OSDynamicCast(CannongFTS8719, owner);
++	if (self != NULL) {
++		self->poll();
++		sender->setTimeoutMS(REPORT_POLL_MS);
++	}
++}
++#endif /* MT6853 */
+diff --git a/iokit/KernelConfigTables.cpp b/iokit/KernelConfigTables.cpp
+index 4114d85..30a48c8 100644
+--- a/iokit/KernelConfigTables.cpp
++++ b/iokit/KernelConfigTables.cpp
+@@ -50,6 +50,11 @@ const char * gIOKernelConfigTables =
+     "     'IOProviderClass' = IOPlatformDevice;"
+     "     'IONameMatch'     = 'mediatek,gpio';"
+     "   },"
++    "   {"
++    "     'IOClass'         = CannongFTS8719;"
++    "     'IOProviderClass' = IOPlatformDevice;"
++    "     'IONameMatch'     = 'mediatek,gpio';"
++    "   },"
+ #endif
+ #if defined(ARM64_BOARD_CONFIG_MT6781)
+     "   {"
+diff --git a/iokit/conf/files.arm64 b/iokit/conf/files.arm64
+index b3e7268..48c030c 100644
+--- a/iokit/conf/files.arm64
++++ b/iokit/conf/files.arm64
+@@ -18,6 +18,7 @@ iokit/Kernel/arm/MappleGIC.cpp                                    optional iokit
+ iokit/Kernel/arm/MappleSurface.cpp                                optional iokitcpp
+ iokit/Kernel/arm/MTKEINT.cpp                                      optional iokitcpp
+ iokit/Kernel/arm/CannongGPIOProbe.cpp                             optional iokitcpp
++iokit/Kernel/arm/hid/CannongFTS8719.cpp                           optional iokitcpp
+ iokit/Kernel/arm/hid/MappleHID.cpp                                optional iokitcpp
+ iokit/Kernel/arm/hid/IOHIDEvent.cpp                              optional iokitcpp
+ iokit/Kernel/arm/hid/IOHIDEventServiceQueue.cpp                  optional iokitcpp
