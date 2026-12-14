@@ -72,6 +72,21 @@ fn candidates(request: &Value, excluded: &[Range]) -> Result<u64, &'static str> 
         .sum())
 }
 const DRAM_END: Range = (DRAM.1, DRAM.1);
+// Match the host-only high-memory payload fixture. This is not a loader default.
+const HIGH_FIXTURE: Range = (0x1_0000_0000, 0x1_3e00_0000);
+fn check_initrd(v: &Value, ramdisk: Range) -> Result<(), &'static str> {
+    let start = v["start"].as_u64().ok_or("missing initrd start")?;
+    let end = v["end_exclusive"].as_u64().ok_or("missing initrd end")?;
+    if v["property_bytes"] != 4
+        || end > u32::MAX as u64
+        || start < ramdisk.0
+        || start >= end
+        || end > ramdisk.1
+    {
+        return Err("invalid recovery initrd extent or cell width");
+    }
+    Ok(())
+}
 fn audit(doc: &Value) -> Result<(), &'static str> {
     let h = &doc["hardware"];
     if doc["schema_version"] != 1
@@ -113,7 +128,24 @@ fn audit(doc: &Value) -> Result<(), &'static str> {
     for gap in gaps {
         spans.push(range(gap)?)
     }
+    check_initrd(
+        &h["recovery_initrd"],
+        range(
+            blocks
+                .get("ramdisk_addr_mb")
+                .ok_or("missing ramdisk block")?,
+        )?,
+    )?;
     let merged = union(spans);
+    if merged
+        .iter()
+        .any(|&(lo, hi)| lo < HIGH_FIXTURE.1 && HIGH_FIXTURE.0 < hi)
+    {
+        return Err("high fixture overlaps recovery exclusions");
+    }
+    let mut with_fixture = merged.clone();
+    with_fixture.push(HIGH_FIXTURE);
+    let with_fixture = union(with_fixture);
     let mut names = std::collections::BTreeSet::new();
     for request in dynamic {
         let name = request["name"]
@@ -124,10 +156,12 @@ fn audit(doc: &Value) -> Result<(), &'static str> {
         if !names.insert(name) {
             return Err("duplicate request");
         }
-        println!(
-            "{name}: {} possible starts considered independently",
-            candidates(request, &merged)?
-        );
+        let total = candidates(request, &merged)?;
+        let outside = candidates(request, &with_fixture)?;
+        let inside = total
+            .checked_sub(outside)
+            .ok_or("inconsistent placement counts")?;
+        println!("{name}: {total} possible starts considered independently, {inside} allocations intersect high fixture");
     }
     for &(lo, hi) in &merged {
         println!("exclude [{lo:#x}, {hi:#x})")
@@ -175,4 +209,21 @@ fn dynamic_windows() {
     assert_eq!(candidates(&v, &[]), Ok(1));
     v["alignment"] = 3.into();
     assert!(candidates(&v, &[]).is_err());
+}
+#[test]
+fn initrd_is_bounded_by_ramdisk() {
+    let mut v = serde_json::json!({"start":8,"end_exclusive":32,"property_bytes":4});
+    assert_eq!(check_initrd(&v, (8, 32)), Ok(()));
+    for bounds in [(9, 32), (8, 31)] {
+        assert!(check_initrd(&v, bounds).is_err());
+    }
+    v["end_exclusive"] = 8.into();
+    assert!(check_initrd(&v, (8, 32)).is_err());
+}
+#[test]
+fn allocation_may_cross_into_window_from_below() {
+    let b = HIGH_FIXTURE.0;
+    let v = serde_json::json!({"size":8,"alignment":4,"alloc_ranges":[{"base":b-8,"size":16}]});
+    assert_eq!(candidates(&v, &[]), Ok(3));
+    assert_eq!(candidates(&v, &[HIGH_FIXTURE]), Ok(1));
 }

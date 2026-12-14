@@ -33,3 +33,13 @@ On Linux, the upstream product selector and ARM64 Mach-O console compilation suc
 The [Open Mapple loader](https://github.com/open-mapple/mapple_loader/blob/c716e66bb5f742caed897a6b8751cd95e1b1fb00/shim/holes.c) (main, MIT) excludes the DTB, initrd and fixed reservations, rounds outward to 16 KiB, and adds a SPACED-specific connectivity range. Do not copy that range to cannong.
 
 The memory command counts aligned starts for each request in isolation after clipping its allocation windows to DRAM and subtracting the recovery exclusions. Overlapping windows count a start only once. The archived observation gives 38 starts for movable CMA, 82 for connectivity and 79 for Wi-Fi. All eleven requests have multiple candidates. Counts do not model simultaneous allocation, allocator policy or LK ownership. Capture actual assignments or explicit release decisions before using any region. Exit 2 remains intentional.
+
+### Who assigns zone-movable CMA
+
+The connected Android tree listed size, alignment, alloc-ranges, compatible and name under zone-movable-cma-memory, with no reg property. Android denied reading compatible. The following trace describes the pinned Xiaomi kernel source, not a captured LK execution.
+
+* [drivers/of/fdt.c](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/of/fdt.c#L675-L682) records a size-only request with zero initial base and size.
+* [drivers/of/of_reserved_mem.c](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/of/of_reserved_mem.c#L276-L300) allocates that request before driver initialization. The default allocator searches memblock within the requested bounds.
+* [single_cma.c](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/misc/mediatek/zone_movable_cma/single_cma.c#L130-L152) receives an assigned range if the MediaTek compatible matches. It can return memory to Linux.
+
+This allocation happens in Linux and is not evidence that LK reserved a fixed 720 MiB pool. It also cannot exclude independent firmware claims. The memory audit checks the four-byte recovery initrd bounds against the ramdisk allocation and counts each request twice, with and without the high fixture excluded. Of 38 possible aligned CMA placements, 19 intersect the 992 MiB fixture. No other request intersects it. These counts describe geometry, not probability or actual allocation. The audit still requires separate LK evidence.
