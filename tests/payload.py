@@ -13,7 +13,7 @@ if not __debug__:
 if subprocess.check_output(["git", "-C", tools, "rev-parse", "HEAD"], text=True).strip() != rev:
     sys.exit("Unexpected mapple_build revision")
 subprocess.run(["git", "-C", tools, "diff", "--exit-code", rev, "--",
-                "adt.py", "mkpayload.py"], check=True)
+                "adt.py", "mkpayload.py", "mkadt.py"], check=True)
 sys.path.insert(0, str(tools))
 import mkpayload as pack
 
@@ -194,6 +194,71 @@ def check(kernel, tree, resident_end):
     assert lo <= base + (pc - virt) < hi
 
 
+def board_fixture(start, limit):
+    """Host-only MT6853 board subset using the pinned MIT mkadt primitives."""
+    from mkadt import node, u32, u64, cstr, SOC_BASE, PANIC_LOG_SIZE
+    panic = limit - PANIC_LOG_SIZE
+    assert start < panic and panic % 16384 == 0
+    chosen_node = node("chosen", [
+        ("dram-base", u64(start)), ("dram-size", u64(panic-start)),
+        ("embedded-panic-log-size", u32(PANIC_LOG_SIZE))])
+    pram = node("pram", [("reg", u64(panic, PANIC_LOG_SIZE))])
+    hz = hardware["timer_frequency_fdt"]
+    assert hz == 13000000 and hardware["boot_cpuid_phys_header"] == 0
+    cores = hardware["cpus"]
+    assert len(cores) == 8
+    cpu_nodes = []
+    for i, cpu in enumerate(cores):
+        assert cpu["affinity"] == i << 8
+        assert cpu["compatible"] == ("arm,cortex-a55" if i < 6 else "arm,cortex-a76")
+        cpu_nodes.append(node(f"cpu{i}", [
+            ("device_type", cstr("cpu")), ("compatible", cstr(cpu["compatible"])),
+            ("reg", u32(cpu["affinity"])), ("cpu-id", u32(i)),
+            ("cluster-id", u32(0)), ("cluster-type", u32(0)),
+            ("die-cluster-id", u32(0)), ("cluster-core-id", u32(i)),
+            ("state", cstr("stopped" if i else "running")),
+            ("timebase-frequency", u32(hz)), ("fixed-frequency", u32(hz))]))
+    cpus = node("cpus", [("#address-cells", u32(1)), ("#size-cells", u32(0))], cpu_nodes)
+    dist, redist = hardware["gic_reg"][:2]
+    regs = (dist["base"], dist["size"], redist["base"], redist["size"])
+    assert regs == (0xc000000, 0x40000, 0xc040000, 0x200000)
+    timer = hardware["timer_interrupts"][6:9]
+    assert timer == [1, 11, 4]
+    gic = node("gic", [
+        ("AAPL,phandle", u32(1)), ("compatible", cstr("arm,gic-v3")),
+        ("interrupt-controller", b""), ("#interrupt-cells", u32(2)),
+        ("virtual-timer-intid", u32(16 + timer[1])),
+        ("reg", u64(regs[0]-SOC_BASE, regs[1], regs[2]-SOC_BASE, regs[3]))])
+    io = node("arm-io", [
+        ("#address-cells", u32(2)), ("#size-cells", u32(2)),
+        ("ranges", u64(0, SOC_BASE, 2**32-SOC_BASE))], [gic])
+    board = node("device-tree", [
+        ("compatible", cstr("xiaomi,cannong") + cstr("mediatek,mt6853")),
+        ("#address-cells", u32(2)), ("#size-cells", u32(2))],
+        [chosen_node, cpus, io, pram])
+    return pack.adt.serialize(board)
+
+
+def check_board(blob, phys, size, limit):
+    decoded, consumed = pack.adt.parse(blob)
+    assert consumed == len(blob)
+    parts = {child.name: child for child in decoded.children}
+    assert set(parts) == {"chosen", "cpus", "arm-io", "pram"}
+    log_size, = struct.unpack("<I", parts["chosen"].prop("embedded-panic-log-size"))
+    assert struct.unpack("<QQ", parts["pram"].prop("reg")) == (phys+size, log_size)
+    assert phys + size + log_size == limit and log_size == 1 << 20
+    io = parts["arm-io"]
+    gic, = io.children
+    assert gic.name == "gic"
+    _, bus, _ = struct.unpack("<3Q", io.prop("ranges"))
+    d, ds, r, rs = struct.unpack("<4Q", gic.prop("reg"))
+    assert (bus+d, ds, bus+r, rs) == (0xc000000, 0x40000, 0xc040000, 0x200000)
+    assert struct.unpack("<I", gic.prop("virtual-timer-intid")) == (27,)
+    cpus = parts["cpus"].children
+    assert [struct.unpack("<I", n.prop("reg"))[0] for n in cpus] == list(range(0,2048,256))
+    assert [n.name for n in cpus if n.prop("state") == b"running\0"] == ["cpu0"]
+
+
 def check_high_window(kernel, tree):
     # Realme 8i adt.py at 24708959dce68bd823aa645d5a5d2395a887e506.
     spaced_start, limit = 0xc0000000, 0x13e000000
@@ -215,24 +280,23 @@ def check_high_window(kernel, tree):
     pending = [r["name"] for r in hardware["dynamic_reservations"]
                if any(map(intersects, r["alloc_ranges"]))]
     assert pending == ["/reserved-memory/zone-movable-cma-memory"]
-    chosen.props[1:] = [("dram-base", 0, struct.pack("<Q", start)),
-                        ("dram-size", 0, struct.pack("<Q", limit - start))]
-    fixture = pack.adt.serialize(root)
+    fixture = board_fixture(start, limit)
     tree.write_bytes(fixture)
     data, _ = pack.build(kernel, tree, "host-test-only mp_mem4g=0")
     virt, pc, off, length, end, phys, size = struct.unpack_from("<7Q", data, 16)
-    assert (phys, phys + size) == (start, limit)
+    assert phys == start
+    check_board(data[off:off+length], phys, size, limit)
     assert data[off:off+length] == fixture
     rd = blocks["ramdisk_addr_mb"]
     assert len(data) <= rd["size"] and rd["base"] + rd["size"] <= phys
     top = ((phys + end - virt + length + 0x3fff) & ~0x3fff) + 0x4000
-    assert phys <= phys + pc - virt < top <= limit
+    assert phys <= phys + pc - virt < top <= phys + size
     count, = struct.unpack_from("<I", data, 12)
     assert count > 0
     for i in range(count):
         va, span = struct.unpack_from("<2Q", data, 0x2a8 + 32*i)
         assert virt <= va < va + span <= end
-    print(f"{kernel}: {(limit-start) >> 20} MiB test window avoids fixed blocks "
+    print(f"{kernel}: {(limit-start) >> 20} MiB ({size >> 20} managed + 1 panic) avoids fixed blocks "
           "and ramdisk but overlaps possible CMA allocation. Placement blocked.")
 
 

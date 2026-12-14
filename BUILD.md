@@ -67,3 +67,9 @@ Of the eleven recovery requests, only zone-movable-cma-memory has an allocation 
 ### Shim FDT host test
 
 The payload test also requires a host C compiler and Device Tree Compiler (dtc on PATH or out/dtc/usr/bin/dtc). It builds the pinned loader's fdt.c and holes.c as a temporary host library without SPACED overrides. The generated tree includes the archived initrd bounds, 21 fixed ranges and 11 size-only nodes. The parser reads the four-byte recovery values and a synthetic eight-byte case above 4 GiB, rejects two-byte properties and reports an error for insufficient reservation capacity. The host run returned 14 disjoint 16 KiB exclusions covering all fixed ranges and the initrd. The host tree lies outside simulated DRAM, so this test cannot validate the physical DTB exclusion. The size-only nodes contribute no fixed addresses. The result is not a complete list of memory owners.
+
+### MT6853 Apple device tree subset
+
+The high-memory test now uses the pinned mkadt node helpers and serializer. It models eight observed affinities with only CPU0 running, the 13 MHz FDT timebase, the two GIC register regions relative to arm-io, and virtual timer INTID 27. The homogeneous scheduler cluster remains an assumption. The node paths and widths follow pexpert/arm/pe_fiq.c and pexpert/arm/pe_init.c in the pinned common XNU tree.
+
+The 992 MiB fixture now assigns 991 MiB to XNU and reserves the final 1 MiB for /pram. The test decodes the ADT from both payloads and checks that the panic buffer begins exactly at the end of managed memory. This is a volatile panic buffer description only. Persistence, retrieval, timer delivery, a live memory grant, and hardware initialization remain untested. The subset omits peripheral nodes, userland identity and live boot data.
