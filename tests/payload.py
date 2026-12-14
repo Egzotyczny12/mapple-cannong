@@ -230,6 +230,7 @@ def board_fixture(start, limit):
         ("virtual-timer-intid", u32(16 + timer[1])),
         ("reg", u64(regs[0]-SOC_BASE, regs[1], regs[2]-SOC_BASE, regs[3]))])
     io = node("arm-io", [
+        ("device_type", cstr("mt6853")), ("compatible", cstr("mediatek,mt6853") + cstr("arm-io")),
         ("#address-cells", u32(2)), ("#size-cells", u32(2)),
         ("ranges", u64(0, SOC_BASE, 2**32-SOC_BASE))], [gic])
     board = node("device-tree", [
@@ -259,8 +260,8 @@ def check_board(blob, phys, size, limit):
     assert [n.name for n in cpus if n.prop("state") == b"running\0"] == ["cpu0"]
 
 
-def emulate(kernel, shim, data, tree, rd, dtb):
-    """Run loader_boot in isolated ARM64 RAM. Verify the first XNU trace record."""
+def emulate(kernel, shim, data, tree, rd, dtb, cpu_count):
+    """Run loader_boot in isolated ARM64 RAM. Verify XNU startup through entry to arm_vm_init."""
     import shutil
     sys.path.insert(0, str(Path("out/host-deps").resolve()))
     from unicorn import Uc, UC_ARCH_ARM64, UC_MODE_ARM, UC_PROT_READ
@@ -321,7 +322,8 @@ def emulate(kernel, shim, data, tree, rd, dtb):
     print("ARM64 loader reached XNU entry with verified x0, segments, ADT and headless boot args")
     syms = subprocess.check_output(["llvm-nm", "--defined-only", kernel], text=True)
     wanted = {"_arm_init", "_start_first_cpu", "_bootstrap_pagetables",
-              "_early_console_mark", "_cannong_trace"}
+              "_arm_vm_init", "_cannong_trace", "_topology_info", "_master_cpu",
+              "_gPESoCBasePhys", "_gPESoCDeviceTypeBuffer"}
     symbols = {parts[2]: int(parts[0], 16) for parts in map(str.split, syms.splitlines())
                if len(parts) == 3 and parts[2] in wanted}
     first_cpu = phys + symbols["_start_first_cpu"] - virt
@@ -376,20 +378,27 @@ def emulate(kernel, shim, data, tree, rd, dtb):
     assert machine.reg_read(UC_ARM64_REG_X0) == virt + args - phys
     assert machine.cpr_read(3, 0, 1, 0, 0) & 1
     print("XNU reached virtual arm_init with translated boot_args using software TLB")
-    marker = symbols["_early_console_mark"]
-    machine.emu_start(target, marker, count=512)
-    assert machine.reg_read(UC_ARM64_REG_PC) == marker
-    assert machine.reg_read(UC_ARM64_REG_X0) == 1
-    resume = machine.reg_read(arm.UC_ARM64_REG_LR)
-    machine.emu_start(marker, resume, count=2048)
-    assert machine.reg_read(UC_ARM64_REG_PC) == resume
-    trace = machine.mem_read(translate(symbols["_cannong_trace"]), 2056)
+    vm_init = symbols["_arm_vm_init"]
+    machine.emu_start(target, vm_init, count=2000000)
+    assert machine.reg_read(UC_ARM64_REG_PC) == vm_init
+
+    def read_symbol(name, size):
+        return machine.mem_read(translate(symbols[name]), size)
+
+    trace = read_symbol("_cannong_trace", 2056)
     used, stopped = struct.unpack_from("<II", trace)
-    assert not stopped and trace[9:8+used] == b"01 arm_init entered (MMU on)\n"
-    print("Emulated trace:", trace[9:8+used].decode().strip())
-
-
-
+    expected = (b"01 arm_init entered (MMU on)\n02 PE_init_platform done\n"
+                b"03 ml_parse_cpu_topology done\n04 cpu_bootstrap done\n"
+                b"05 kernel_startup_bootstrap done\n06 cpu_init done\n"
+                b"07 entering arm_vm_init\n")
+    print(trace[9:8+used].decode())
+    assert not stopped and trace[9:8+used] == expected
+    assert read_symbol("_gPESoCDeviceTypeBuffer", 7) == b"mt6853\0"
+    assert struct.unpack("<Q", read_symbol("_gPESoCBasePhys", 8)) == (0x1000000,)
+    topology = struct.unpack("<5I", read_symbol("_topology_info", 20))
+    print("Topology:", topology)
+    assert topology == (1, cpu_count, cpu_count - 1, 1, 0)
+    assert struct.unpack("<I", read_symbol("_master_cpu", 4)) == (0,)
 
 
 def check_high_window(kernel, tree):
@@ -415,7 +424,11 @@ def check_high_window(kernel, tree):
     assert pending == ["/reserved-memory/zone-movable-cma-memory"]
     fixture = board_fixture(start, limit)
     tree.write_bytes(fixture)
-    data, _ = pack.build(kernel, tree, "host-test-only mp_mem4g=0")
+    config = Path("device/xiaomi/cannong/device.conf").read_text().splitlines()
+    command, = [line.split(None, 1)[1] for line in config if line.split()[:1] == ["cmdline"]]
+    assert command.split().count("cpus=1") == 1
+    command += " mp_mem4g=0"
+    data, _ = pack.build(kernel, tree, command)
     virt, pc, off, length, end, phys, size = struct.unpack_from("<7Q", data, 16)
     assert phys == start
     check_board(data[off:off+length], phys, size, limit)
@@ -430,7 +443,13 @@ def check_high_window(kernel, tree):
         va, span = struct.unpack_from("<2Q", data, 0x2a8 + 32*i)
         assert virt <= va < va + span <= end
     if "--emulate" in sys.argv:
-        emulate(kernel, tree.parent / "shim", data, tree, rd["base"], blocks["dtb_kernel_addr_mb"]["base"])
+        dtb = blocks["dtb_kernel_addr_mb"]["base"]
+        emulate(kernel, tree.parent / "shim", data, tree, rd["base"], dtb, 1)
+        # Compare discovery without the development cap. No secondary is started.
+        uncapped = " ".join(arg for arg in command.split() if arg != "cpus=1")
+        other, _ = pack.build(kernel, tree, uncapped)
+        assert len(other) == len(data)
+        emulate(kernel, tree.parent / "shim", other, tree, rd["base"], dtb, 8)
     print(f"{kernel}: {(limit-start) >> 20} MiB ({size >> 20} managed + 1 panic) avoids fixed blocks "
           "and ramdisk but overlaps possible CMA allocation. Placement blocked.")
 

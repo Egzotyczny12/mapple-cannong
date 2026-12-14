@@ -111,4 +111,10 @@ Both Linux development exports reached the first XNU instruction address in ARM6
 
 Both builds executed the entry branch, start_first_cpu, bootstrap table creation and the first call to early_console_mark in arm_init. The test read `01 arm_init entered (MMU on)` from the linked kernel's trace buffer. It checks both translation roots, granule settings and the boot argument pointer across the physical-to-virtual transition.
 
-Unicorn 2.1.4 raised a CPU exception at the instruction following the SCTLR_EL1 write with its built-in translation. For the transition the harness uses Unicorn's virtual TLB with a software walk of XNU's actual 16 KiB bootstrap tables. It accepts only the expected L1 tables and accessible L2 blocks, supplies permissive emulator access rights and does not model hardware permission enforcement, cache attributes or a specific Redmi CPU. The first marker is an emulation result only. Platform initialization has not completed.
+Unicorn 2.1.4 raised a CPU exception at the instruction following the SCTLR_EL1 write with its built-in translation. For the transition the harness uses Unicorn's virtual TLB with a software walk of XNU's actual 16 KiB bootstrap tables. It accepts only the expected L1 tables and accessible L2 blocks, supplies permissive emulator access rights and does not model hardware permission enforcement, cache attributes or a specific Redmi CPU. The trace records are emulation results only.
+
+### Platform initialization and topology
+
+The first run past stage 01 faulted in strlen with a null source from pe_arm_get_soc_base_phys. XNU expects device_type under arm-io. The board fixture now supplies mt6853 and the test checks the resulting platform string and SoC base in kernel memory.
+
+The handoff test runs both kernels with the device.conf command line plus the high-window fixture flag mp_mem4g=0. A second run removes only cpus=1. Each run verifies stages 01 through 07 from the linked trace buffer, ending at entry to arm_vm_init. The version 1 ml_topology_info prefix reports one CPU with the development cap and eight without it, with CPU0 as master and one modeled cluster. This validates device tree parsing and the configured cap. Only the boot CPU executes. Virtual memory initialization has not returned and the emulated cluster description remains a board assumption.
