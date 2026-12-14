@@ -48,8 +48,11 @@ device node reports `xiaomi,spi-for-tp` and binds to `touch_xsfer`. This
 confirms a FocalTech SPI touch path but not the exact controller silicon.
 Recovery I2C enumeration also exposes `aw87519_pa` at `6-0058` and
 `aw87359_pa` at `6-0059`. The pinned Linux [MT6853/MT6359 machine driver](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/sound/soc/mediatek/mt6853/mt6853-mt6359.c)
-uses those amp families, but recovery reported no ALSA sound cards; the
-working codec route is therefore not verified on this boot.
+uses those amp families. The [MT6853 device tree](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/arch/arm64/boot/dts/mediatek/mt6853.dts#L2901-L2916)
+declares the `mt6359-sound` codec and `mt6853-mt6359-sound` card; the machine
+driver names the `mt6359-snd-codec-aif1` and `aif2` DAIs. This identifies the
+intended codec path as MT6359. Recovery reported no ALSA sound cards, so the
+active route and outputs have not been verified there.
 
 The display identity remains `dsi_vdo_j22_43_03_0c_lcm_drv`. The pinned
 [panel driver](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/gpu/drm/panel/panel_j22_43_03_0c_vdo.c)
@@ -57,9 +60,17 @@ uses compatible `j22_43_03_0c,vdo` and a 1080 × 2340 mode, matching Xiaomi's
 6.53-inch display dimensions; its manufacturer is not identified here. The
 recovery kernel exposes a generic `mediatek,wifi` platform node, but no
 specific Wi-Fi/Bluetooth combo-chip ID was available in this read-only
-session. Record the radio model as unknown rather than copying assumptions
-from another MT6853 phone. The Dimensity 800U provides the integrated 5G
-modem; no modem or RF path has been tested by XNU.
+session, and recovery exposed no WLAN network interface. The pinned Xiaomi
+kernel source narrows the software path: [cannon_defconfig](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/arch/arm64/configs/cannon_defconfig#L128-L138) selects
+`CONFIG_MTK_COMBO_CHIP_CONSYS_6853`, enables Wi-Fi and Bluetooth, and sets
+`MTK_FM_CHIP="MT6631_FM"`; the [connectivity Makefile](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/misc/mediatek/connectivity/Makefile#L50-L58) configures AXI WLAN with
+`WLAN_CHIP_ID=6853` and `MTK_COMBO_CHIP=SOC2_2X2`. The [MT6853 platform driver](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/misc/mediatek/connectivity/common/common_main/platform/mt6853.c#L27-L28)
+lists primary ADIE `0x6631` and secondary ADIE `0x6635`. These source settings
+identify the driver family and candidate ADIEs, but do not prove which ADIE
+is populated on this handset. Keep the physical ADIE unknown until a
+device-specific chip-ID observation or reliable board-level source confirms
+it. These GPL kernel files are hardware references only. The Dimensity 800U
+provides the integrated 5G modem; no modem or RF path has been tested by XNU.
 
 ## Revision inventory
 
@@ -71,7 +82,7 @@ All GitHub entries below use main unless labelled otherwise. These are reference
 - [open-mapple/mapple_gpu_mali](https://github.com/open-mapple/mapple_gpu_mali/tree/f893fed9bd8ff26daf1a3303e42b96ac29335b8b) — main f893fed9bd8ff26daf1a3303e42b96ac29335b8b
 - [akshaynexus/iOSPlus10](https://github.com/akshaynexus/iOSPlus10/tree/146e889430bab755329dde7104cc0fa002f44bfb) — main 146e889430bab755329dde7104cc0fa002f44bfb
 - [akshaynexus/OneiOS](https://github.com/akshaynexus/OneiOS/tree/b948ddff02bd72a468ff755ec1b44f428212816e) — main b948ddff02bd72a468ff755ec1b44f428212816e
-- Android kernel reference, xiaomi-mt6853-devs/android_kernel_xiaomi_cannon, lineage-20 61923102fe542f96a4a993b78760c975c0b7508f. Review GPL files as hardware references only. Inspect arch/arm64/configs/cannon_defconfig, drivers/gpu/drm/panel/panel_j22_*, drivers/scsi/ufs/mediatek/mt6853/ and sound/soc/mediatek/mt6853/mt6853-mt6359.c.
+- Android kernel reference, xiaomi-mt6853-devs/android_kernel_xiaomi_cannon, lineage-20 61923102fe542f96a4a993b78760c975c0b7508f. Review GPL files as hardware references only. Inspect arch/arm64/configs/cannon_defconfig, drivers/misc/mediatek/connectivity/common/common_main/platform/mt6853.c, drivers/misc/mediatek/connectivity/Makefile, drivers/gpu/drm/panel/panel_j22_*, drivers/scsi/ufs/mediatek/mt6853/ and sound/soc/mediatek/mt6853/mt6853-mt6359.c.
 
 ## Bring-up order and evidence
 
@@ -80,7 +91,7 @@ All GitHub entries below use main unless labelled otherwise. These are reference
 3. Build read-only UFS diagnostics, then validate FocalTech input and buttons. No writing logs to userdata. iOSPlus10 patch 0367 assumes its own UFS layout. Patch 0360 needs a panic-safe polling transport. Mapple bsd/dev/usb_link.c targets MT6781 MUSB, whereas cannong uses MTU3. Port the transport before enabling UDP 5140 logging or 5141 control. Neither is operational yet; [docs/USB-DEBUG-PORT.md](docs/USB-DEBUG-PORT.md) records the controller gap and implementation gates.
 4. Establish CPU rendering. The [realme 8i](https://hackios.appaiproxy.com/device/realme-8i) reports working Metal, audio, battery, modem and camera. Its G57 MC2 differs from MC3. Compare driver/metal, driver/vmg_air.c, driver/isa, docs/uapi.md and the MappleGPU kernel interface. See also [viva-gpu by Nicola Leone Ciardi - https://github.com/Nik300/viva-gpu](https://github.com/Nik300/viva-gpu). Review GPL-3.0-or-later additional attribution terms and NOTICE before any import. Keep APSL and MIT notices on kernel sources.
 5. Check HEVC separately for white snapshots. OneiOS kernel/patches/oneios-hosted/codec and runtime/bridges/encoder depend on Android MediaCodec. Native XNU cannot assume an Android host. Record Metal failures, memory pressure and GPU faults separately.
-6. Identify the exact wireless chip and amplifier before adapting Wi-Fi or audio. Test battery, thermal, radio and camera independently. No iOS subsystem has been proven on this phone.
+6. Use the MT6853 CONSYS/AXI WLAN configuration as the radio hardware reference, then identify the populated ADIE before adapting Wi-Fi or Bluetooth. Confirm the amplifier and codec path before audio work. Test battery, thermal, radio and camera independently. No iOS subsystem has been proven on this phone.
 
 Tracker CLI reviewed 2026-12-14, SHA-256 b8bbadf540c1beeea875c1c20c8d9c6f7fd8af3d1e9877e8c418069bbe785456.
 
