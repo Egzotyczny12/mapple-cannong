@@ -263,7 +263,7 @@ def check_board(blob, phys, size, limit):
 
 
 def emulate(kernel, shim, data, tree, rd, dtb, cpu_count):
-    """Run loader_boot in isolated ARM64 RAM. Verify XNU startup through entry to arm_vm_init."""
+    """Run the headless loader and a bounded XNU startup path in isolated ARM64 RAM."""
     import shutil
     sys.path.insert(0, str(Path("out/host-deps").resolve()))
     from unicorn import Uc, UC_ARCH_ARM64, UC_MODE_ARM, UC_PROT_READ
@@ -302,6 +302,11 @@ def emulate(kernel, shim, data, tree, rd, dtb, cpu_count):
     for where, content in [(dtb,raw),(rd,data)]:
         machine.mem_map(where, (len(content)+4095)&~4095, UC_PROT_READ)
         machine.mem_write(where, content)
+    # Minimal GICv3 model for the boot CPU. DT ranges place GICD at 0x0c000000
+    # and GICR at 0x0c040000. TYPER affinity zero and LAST identify CPU0.
+    machine.mem_map(0x0c000000, 0x40000)
+    machine.mem_map(0x0c040000, 0x200000)
+    machine.mem_write(0x0c040008, struct.pack("<Q", 1 << 4))
     machine.mem_map(phys, size)
     machine.mem_map(phys + size, 1 << 20)
     machine.mem_write(phys + size, bytes(1 << 20))
@@ -332,7 +337,7 @@ def emulate(kernel, shim, data, tree, rd, dtb, cpu_count):
     print("ARM64 loader reached XNU entry with verified x0, segments, ADT and headless boot args")
     syms = subprocess.check_output(["llvm-nm", "--defined-only", kernel], text=True)
     wanted = {"_segTEXTB","_cpu_tte","_cpu_ttep","_gVirtBase","_segLOWEST","_arm_init", "_start_first_cpu", "_bootstrap_pagetables",
-              "_panic", "_pe_init_fiq", "_serial_init", "_arm_vm_init", "_early_console_mark", "_cannong_trace", "_topology_info", "_master_cpu",
+              "_panic", "_pe_init_fiq", "_pe_identify_machine", "_serial_init", "_arm_vm_init", "_early_console_mark", "_cannong_trace", "_topology_info", "_master_cpu",
               "_gPESoCBasePhys", "_gPESoCDeviceTypeBuffer"}
     symbols = {parts[2]: int(parts[0], 16) for parts in map(str.split, syms.splitlines())
                if len(parts) == 3 and parts[2] in wanted}
@@ -415,24 +420,41 @@ def emulate(kernel, shim, data, tree, rd, dtb, cpu_count):
     print("Topology:", topology)
     assert topology == (1, cpu_count, cpu_count - 1, 1, 0)
     assert struct.unpack("<I", read_symbol("_master_cpu", 4)) == (0,)
-    from unicorn import UC_HOOK_INSN, UcError
-    def system(uc, reg, insn, user):
-        if (insn.op0, insn.op1, insn.crn, insn.crm, insn.op2) == (1, 0, 7, 8, 0):
+    from unicorn import UC_HOOK_INSN
+    # Implement the architectural address translation instruction in software
+    # and model only the boot-CPU GIC state reached in pe_init_fiq.
+    def sys_instruction(uc, reg, insn, user):
+        key = (insn.op0, insn.op1, insn.crn, insn.crm, insn.op2)
+        if key == (1, 0, 7, 8, 0):
             pa = translate(uc.reg_read(reg))
             uc.reg_write(arm.UC_ARM64_REG_PAR_EL1, pa & ~4095)
             return 1
         return 0
-    machine.hook_add(UC_HOOK_INSN, system, None, 1, 0, arm.UC_ARM64_INS_SYS)
+    machine.hook_add(UC_HOOK_INSN, sys_instruction, None, 1, 0, arm.UC_ARM64_INS_SYS)
+    machine.hook_add(UC_HOOK_INSN, sys_instruction, None, 1, 0, arm.UC_ARM64_INS_SYSL)
+
+    gic_start = symbols["_pe_init_fiq"]
+    gic_end = symbols["_pe_identify_machine"]
+    # This initialization path only reads ICC_SRE/ICC_CTLR and writes those
+    # values plus BPR1, PMR, and IGRPEN1. Unicorn cannot execute those MRS/MSR
+    # instructions. They do not control this path's branches, so replace only
+    # these CPU-interface operations with NOPs in the emulated RAM copy.
+    nopped_icc = 0
+    for address in range(gic_start, gic_end, 4):
+        where = phys + address - virt
+        instruction, = struct.unpack("<I", machine.mem_read(where, 4))
+        opcode = instruction & 0xFFF00000
+        key = ((instruction >> 19) & 3, (instruction >> 16) & 7,
+               (instruction >> 12) & 15, (instruction >> 8) & 15,
+               (instruction >> 5) & 7)
+        if opcode in (0xD5100000, 0xD5300000) and key[:2] == (3, 0) and key[2] in (4, 12):
+            machine.mem_write(where, struct.pack("<I", 0xD503201F))
+            nopped_icc += 1
+    assert nopped_icc >= 7
+    # Unicorn's `until` address is unreliable with this virtual TLB setup, so
+    # bound the run and use the kernel's trace buffer as the completion check.
     mark = symbols["_early_console_mark"]
-    stopped_at_gic = False
-    try:
-        machine.emu_start(vm_init, mark, count=20000000)
-    except UcError:
-        stopped_at_gic = True
-        # The next operation is the GIC redistributor MMIO probe. Unicorn has
-        # no device model for this board. Keep this exact boundary explicit.
-        assert machine.reg_read(UC_ARM64_REG_PC) == symbols["_pe_init_fiq"] + 0x158
-    assert stopped_at_gic
+    machine.emu_start(vm_init, mark, count=1000000)
     trace = read_symbol("_cannong_trace", 2056)
     used, stopped = struct.unpack_from("<II", trace)
     expected += (b"10 TTBR0 off; TLB flushed\n11 physmap table pointers rebound\n"
@@ -448,7 +470,7 @@ def emulate(kernel, shim, data, tree, rd, dtb, cpu_count):
     assert translate(symbols["_cannong_trace"]) == phys + symbols["_cannong_trace"] - virt
     print(f"XNU returned from VM and serial startup with {cpu_count} CPUs discovered")
     print(trace[9:8+used].decode().strip())
-    print("Emulation stopped at the first unmodeled GIC redistributor access")
+    print(f"Emulated boot-CPU GIC register discovery; skipped {nopped_icc} ICC CPU-interface instructions")
 
 
 
