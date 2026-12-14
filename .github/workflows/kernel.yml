@@ -1,0 +1,48 @@
+name: Cannong kernel
+on: workflow_dispatch
+permissions:
+  contents: read
+concurrency:
+  group: cannong-kernel
+  cancel-in-progress: false
+jobs:
+  development:
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      XCODE15_DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+      KDKROOT: /Library/Developer/KDKs/KDK_13.5_22G74.kdk
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check host and fetch pinned Open Mapple sources
+        run: |
+          xcodebuild -version
+          xcrun --find iig
+          for pair in mapple_build:33366bc83038e7c2edb37cd669444f9345259cbd xnu_kernel_mediatek_common:9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c; do
+            repo=${pair%:*}
+            dest="$RUNNER_TEMP/refs/$repo"
+            git init -q "$dest"
+            git -C "$dest" fetch --no-tags --depth=1 "https://github.com/open-mapple/$repo.git" "${pair#*:}"
+            test "$(git -C "$dest" rev-parse FETCH_HEAD)" = "${pair#*:}"
+          done
+          echo "CANNONG_REFS=$RUNNER_TEMP/refs" >> "$GITHUB_ENV"
+      - name: Test console on Darwin
+        run: make check-console
+      - name: Verify and install KDK 13.5 on ephemeral runner
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fLsS --retry 3 -o kdk.dmg https://github.com/dortania/KdkSupportPkg/releases/download/22G74/Kernel_Debug_Kit_13.5_build_22G74.dmg
+          echo '29866842eef039812888daea4176ce493be153b0d6d1b88f90753d69ea51b7d4  kdk.dmg' | shasum -a 256 -c -
+          hdiutil attach -readonly -nobrowse -mountpoint "$PWD/kdk" kdk.dmg
+          trap 'hdiutil detach "$PWD/kdk"' EXIT
+          pkgutil --check-signature kdk/KernelDebugKit.pkg
+          sudo installer -pkg kdk/KernelDebugKit.pkg -target /
+          test -d "$KDKROOT"
+      - name: Build and verify plain ARM64 development kernel
+        run: |
+          make kernel
+          file out/cannong-kernel
+          shasum -a 256 out/cannong-kernel

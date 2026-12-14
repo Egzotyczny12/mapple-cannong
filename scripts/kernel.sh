@@ -55,7 +55,18 @@ if [ "${1:-check}" = kernel ]; then
     fi
     unset KERNEL
     export ARCH_STRING_FOR_CURRENT_MACHINE_CONFIG=arm64
-    mka kernel
+    if ! mka kernel; then
+        log="$OUT/obj/kernel/build.log"
+        if [ -f "$log" ]; then
+            grep -Ei 'error:|undefined symbols|fatal:|failed|not found' "$log" | head -60 || true
+            tail -35 "$log"
+        fi
+        exit 1
+    fi
     test -s "$OUT/kernel"
+    test "$(xcrun lipo -archs "$OUT/kernel")" = arm64
+    xcrun nm "$OUT/kernel" > "$stage/symbols"
+    grep -E ' T _early_console_mark$' "$stage/symbols"
+    grep -E ' T _cannong_console_replay$' "$stage/symbols"
     cp "$OUT/kernel" "$root/out/cannong-kernel"
 fi
