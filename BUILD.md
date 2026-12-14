@@ -37,8 +37,8 @@ Linux linked the developmental MT6853 kernel using the macOS 13.5 compilation pr
 
 | Local file under out/ | Bytes | SHA-256 for this build |
 | --- | ---: | --- |
-| cannong-kernel | 15734568 | 44b69e9fd6529e617f4e8c4099fad5550195bd13d4d4cf9e7f0b0e88db7aa9de |
-| cannong-kernel.unstripped | 19707328 | 16215d1b0eab02f7d8bcba79f9d073eaecbec78855e26537fb0d9052723630df |
+| cannong-kernel | 15735136 | fbebdaa16ec87584dfe7eebf93c8901e9f4b8c1c7175c7d9a45b163a3bfea2ff |
+| cannong-kernel.unstripped | 19708064 | 5bf7d2ca6d5c5f2186b04823e21e04e20aa3f3a1366797e64039635b65db7248 |
 
 Run `cargo run --locked -- kernel-check out/cannong-kernel` and `cargo test --locked -- --include-ignored` after export. The checker uses the object crate to require plain ARM64 MH_EXECUTE, file-backed __TEXT, and the startup and console symbols in executable __TEXT_EXEC,__text. The integration test rejects truncated, arm64e, dSYM and missing-symbol inputs. LLVM reported no undefined symbols and an LC_UNIXTHREAD PC of 0xfffffe000749f488. This virtual address is not a physical placement recommendation.
 
@@ -100,6 +100,8 @@ Patch 0005 and scripts/mtu3-object.sh require the aarch64-apple-darwin Rust targ
 Only a future driver with a verified powered mapping should supply the reader. No hardware sampling occurs today. The first panic reports "MTU3: not sampled" until a reader supplies a sample. The panic path performs an atomic load without controller access. A sampled result is the last speed field or a negative diagnostic as described in src/mtu3.rs. This does not implement a USB gadget or UDP transport.
 
 The Linux build with patch 0005 produced SHA-256 7eb9ef90421ae23d1d85d782701b6187c6340cc8de94b5a72712c4f95fabd7a2 for the development kernel and e2053b4fa3e6ba264df6a0c1d15ab4f9ecf8c6aa221c0e7c01ac73330de19a45 for the unstripped copy. Earlier hashes above refer to prior revisions.
+
+The current Rust object also exports a gated 64 KiB DMA arena validator/accessor and pure MTU3 QMU descriptor helpers. It reserves 76 KiB of kernel-image BSS and computes a 16 KiB-aligned 64 KiB window at runtime; this accommodates the current linker's 4 KiB `__DATA,__bss` alignment. `patches/0007-mtu3-static-dma-arena.patch` calls the validator after `arm_vm_init` only for a development boot with `mp_usblink=1`. The validator checks every 4 KiB `ml_vtophys` translation, contiguity and the 36-bit range without touching USB. The object compiles without unresolved runtime symbols, and all XNU patches apply to the pinned source. The full Linux kernel build and executable checker now validate this startup path at link time only; there has been no device run. The kernel executable checker requires the four DMA/QMU entry points as well as the existing diagnostic symbols.
 
 ### ARM64 loader execution
 

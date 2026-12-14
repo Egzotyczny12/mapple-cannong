@@ -1,0 +1,24 @@
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -524,7 +524,20 @@
+ 	early_console_mark(7, "entering arm_vm_init");
+ 	arm_vm_init(xmaxmem, args);
+-	early_console_mark(15, "arm_vm_init returned");
++#if defined(MT6853) && (DEVELOPMENT || DEBUG)
++	uint32_t cannong_mtu3_dma_mode = 0;
++	if (PE_parse_boot_argn("mp_usblink", &cannong_mtu3_dma_mode,
++	    sizeof(cannong_mtu3_dma_mode)) && cannong_mtu3_dma_mode == 1) {
++		extern int cannong_mtu3_dma_reserve(vm_offset_t (*)(vm_offset_t));
++		int dma_status = cannong_mtu3_dma_reserve(ml_vtophys);
++		early_console_mark(15, dma_status == 0 ?
++		    "MTU3 DMA arena ready" : "MTU3 DMA arena refused");
++	} else {
++		early_console_mark(15, "arm_vm_init returned");
++	}
++#else
++	early_console_mark(15, "arm_vm_init returned");
++#endif
+ 
+ 	if (debug_boot_arg) {
+ 		patch_low_glo();
+ 	}

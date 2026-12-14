@@ -1,8 +1,8 @@
 # Cannong USB debug transport
 
-Status: architecture survey only. The kernel has a gated, read-only MTU3 status
-probe; it does not start the controller, enumerate over USB, or send packets.
-Keep `mp_usblink=0` and do not grant the loader
+Status: read-only survey, a gated static DMA arena check, and unconnected QMU
+helpers. The kernel has a gated, read-only MTU3 status probe; it does not start
+the controller, enumerate over USB, or send packets. Keep `mp_usblink=0` and do not grant the loader
 `/chosen/cannong-usb-powered-owned` until peripheral ownership and the power,
 clock, PHY, and DMA contracts are established independently.
 
@@ -37,19 +37,32 @@ driver configures; XNU still needs to choose and validate its own DMA contract.
 
 ## XNU DMA allocation route
 
-The staged XNU tree already provides a useful allocation path in its IOKit
-memory-descriptor API. `IOBufferMemoryDescriptor::inTaskWithPhysicalMask`
-allocates a buffer constrained by an address-bit mask; with
-`kIOMemoryPhysicallyContiguous`, `getPhysicalSegment(...,
-kIOMemoryMapperNone)` can provide the device-visible physical segment. Existing
-Mapple drivers use this API for Wi-Fi and GPU memory. The Wi-Fi path also uses
+The staged XNU tree provides a later-startup allocation route through
+`IOBufferMemoryDescriptor::inTaskWithPhysicalMask`; existing Mapple Wi-Fi and
+GPU code uses it for bounded physical buffers. The Wi-Fi path uses
 `performOperation(kIOMemoryIncoherentIOFlush, ...)` for cache synchronization.
+That API may block, so it cannot allocate from the early boot or panic path.
 
-For MTU3, allocate and retain a bounded DMA arena before enabling QMU, verify
-the physical segment and its complete length against the 36-bit limit, and
-perform the required cache synchronization around descriptor and buffer
-ownership changes. Do not allocate from the panic path. The current USB status
-probe remains read-only, and no QMU descriptor has been submitted to hardware.
+For early bring-up, `src/mtu3.rs` reserves 76 KiB of 4 KiB-aligned storage in
+the kernel image's BSS and selects a 64 KiB, 16 KiB-aligned subrange at
+runtime. This accounts for the current linker reducing `__DATA,__bss`
+alignment to 4 KiB. After `arm_vm_init` has bootstrapped the pmap, the
+development kernel calls `cannong_mtu3_dma_reserve(ml_vtophys)` only when
+`mp_usblink=1`. The helper requires a 4 KiB-aligned storage base, checks every
+4 KiB translation, requires physical contiguity and 16 KiB alignment, verifies
+the full range fits the controller's 36-bit DMA address space, then publishes
+the arena. Kernel-image BSS must be zero-filled by the loader. The pinned Open
+Mapple MTK loader does this for each Mach-O segment before copying its file
+bytes, but that implementation is MT6781-specific; the cannong loader must
+retain the same contract. Failure is recorded in startup stage 15.
+`cannong_mtu3_dma_get` returns the arena only after validation succeeds. This
+uses memory already owned by the kernel image and touches no USB hardware.
+The compiled Rust object currently adds an 80 KiB BSS section including
+alignment and metadata space.
+
+Cache synchronization and cache-line ownership for an active QMU ring remain
+open. The current USB status probe remains read-only, and no QMU descriptor has
+been submitted to hardware.
 
 `src/mtu3.rs` now contains the pure 16-byte GPD formatter
 `cannong_mtu3_qmu_prepare_gpd` and the separate ownership-bit publisher
@@ -60,7 +73,7 @@ The caller still must synchronize the descriptor body, publish HWO, synchronize
 that ownership change, and respect cache-line ownership if the ring is not
 coherent. `scripts/mtu3-object.sh out/cannong_mtu3.o` successfully built the
 arm64 kernel object on 2026-12-14. This is a compile result only; the helpers
-are not called from the boot path and have not been tested against MTU3.
+are not connected to a gadget or queue and have not been tested against MTU3.
 
 Open Mapple's existing `bsd/dev/usb_link.c` is a different controller backend.
 It targets an MT6781 MUSB controller and T-PHY, selects endpoints through an
@@ -116,6 +129,7 @@ References:
 * [Pinned MTU3 platform initialization](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/usb/mtu3/mtu3_plat.c)
 * [XNU Wi-Fi DMA allocation example](https://github.com/open-mapple/xnu_kernel_mediatek_common/blob/9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c/iokit/Kernel/arm/MT6631WiFi.cpp)
 * [XNU physically masked descriptor API](https://github.com/open-mapple/xnu_kernel_mediatek_common/blob/9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c/iokit/IOKit/IOBufferMemoryDescriptor.h)
+* [Pinned Open Mapple MTK loader BSS initialization](https://github.com/open-mapple/mapple_loader/blob/c716e66bb5f742caed897a6b8751cd95e1b1fb00/mtk/loader/mtkloader.c#L2914-L2924)
 
 ## Work order and exit gates
 

@@ -2,7 +2,7 @@
 //! MT6853 peripheral-mode diagnostics. The caller supplies a mapped, clocked
 //! bus reader. Offsets are relative to IPPC and the device MAC respectively.
 //! No address mapping, power sequencing, writes or polling here.
-use core::sync::atomic::{AtomicI32, Ordering};
+use core::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 static LAST: AtomicI32 = AtomicI32::new(-5);
 
 const QMU_GPD_BYTES: usize = 16;
@@ -10,6 +10,104 @@ const QMU_GPD_IOC: u8 = 1 << 7;
 const QMU_GPD_HWO: u8 = 1;
 const QMU_GPD_TX_ZLP: u8 = 1 << 5;
 const QMU_DMA_LIMIT: u64 = 1 << 36;
+const DMA_ARENA_ALIGN: usize = 16 * 1024;
+const DMA_ARENA_BYTES: usize = 64 * 1024;
+const DMA_CHECK_GRANULE: usize = 4 * 1024;
+// Mach-O's final __bss section is only guaranteed 4 KiB alignment by the
+// current linker, so reserve enough extra space to align the usable window.
+const DMA_ARENA_STORAGE_BYTES: usize =
+    DMA_ARENA_BYTES + DMA_ARENA_ALIGN - DMA_CHECK_GRANULE;
+
+#[repr(C, align(4096))]
+struct Mtu3DmaArena([u8; DMA_ARENA_STORAGE_BYTES]);
+
+// Kernel-image BSS is already owned by XNU before IOKit or the VM allocator is
+// available. arm_init verifies every page's translation before publishing PA.
+static mut DMA_ARENA: Mtu3DmaArena = Mtu3DmaArena([0; DMA_ARENA_STORAGE_BYTES]);
+static DMA_ARENA_PA: AtomicU64 = AtomicU64::new(0);
+
+unsafe fn dma_arena_ptr() -> Option<*mut u8> {
+    let base = unsafe { core::ptr::addr_of_mut!(DMA_ARENA.0).cast::<u8>() };
+    let base_addr = base.addr();
+    if base_addr & (DMA_CHECK_GRANULE - 1) != 0 {
+        return None;
+    }
+    let offset = (DMA_ARENA_ALIGN - base_addr % DMA_ARENA_ALIGN) % DMA_ARENA_ALIGN;
+    if offset + DMA_ARENA_BYTES > DMA_ARENA_STORAGE_BYTES {
+        return None;
+    }
+    Some(unsafe { base.add(offset) })
+}
+
+/// Verify and reserve the kernel-image DMA arena without touching MTU3.
+/// `translate` must be XNU's ml_vtophys after pmap_bootstrap has completed.
+/// Returns 0 on success; -1 for no translator; -2 for invalid alignment or
+/// translation; -3 for an address outside the controller's 36-bit range; -4
+/// if the arena is not physically contiguous.
+#[no_mangle]
+pub extern "C" fn cannong_mtu3_dma_reserve(
+    translate: Option<extern "C" fn(usize) -> u64>,
+) -> i32 {
+    let Some(translate) = translate else { return -1 };
+    if DMA_ARENA_PA.load(Ordering::Acquire) != 0 {
+        return 0;
+    }
+
+    let Some(arena) = (unsafe { dma_arena_ptr() }) else { return -2 };
+    let va = arena.addr();
+    if va & (DMA_ARENA_ALIGN - 1) != 0 {
+        return -2;
+    }
+    let pa = translate(va);
+    if pa == 0 {
+        return -2;
+    }
+    if pa & (DMA_ARENA_ALIGN as u64 - 1) != 0
+        || pa >= QMU_DMA_LIMIT
+        || pa + DMA_ARENA_BYTES as u64 > QMU_DMA_LIMIT
+    {
+        return -3;
+    }
+
+    let mut offset = DMA_CHECK_GRANULE;
+    while offset < DMA_ARENA_BYTES {
+        if translate(va + offset) != pa + offset as u64 {
+            return -4;
+        }
+        offset += DMA_CHECK_GRANULE;
+    }
+
+    // The loader has already zero-filled the kernel-image BSS; publish only
+    // after translation and range validation have completed.
+    DMA_ARENA_PA.store(pa, Ordering::Release);
+    0
+}
+
+/// Return the verified arena to a later MTU3 backend.
+///
+/// # Safety
+/// Each output pointer must be writable and correctly aligned for its type.
+#[no_mangle]
+pub unsafe extern "C" fn cannong_mtu3_dma_get(
+    out_va: *mut *mut u8,
+    out_pa: *mut u64,
+    out_len: *mut usize,
+) -> i32 {
+    if out_va.is_null() || out_pa.is_null() || out_len.is_null() {
+        return -1;
+    }
+    let pa = DMA_ARENA_PA.load(Ordering::Acquire);
+    if pa == 0 {
+        return -2;
+    }
+    let Some(arena) = (unsafe { dma_arena_ptr() }) else { return -2 };
+    unsafe {
+        out_va.write(arena);
+        out_pa.write(pa);
+        out_len.write(DMA_ARENA_BYTES);
+    }
+    0
+}
 
 /// Build one MediaTek QMU general-purpose descriptor for the MT6853's 36-bit
 /// device controller. This only formats memory; it never maps DMA memory,
