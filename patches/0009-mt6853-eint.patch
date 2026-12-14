@@ -1,0 +1,156 @@
+--- a/iokit/Kernel/arm/MTKEINT.cpp
++++ b/iokit/Kernel/arm/MTKEINT.cpp
+@@ -1,16 +1,16 @@
+ /*
+- * MT6781: MediaTek external interrupt controller (EINT, 0x1000b000)
+- * as an IOKit interrupt controller cascaded under the GIC (MappleGIC.cpp).
+- * Matches /arm-io/eint ("mediatek,mt6781-eint"); its own interrupt is GIC
+- * SPI 186 (level high), taken in primary interrupt context.
++ * MediaTek external interrupt controller (EINT, 0x1000b000) as an IOKit
++ * interrupt controller cascaded under the GIC (MappleGIC.cpp). MT6781 matches
++ * /arm-io/eint; MT6853 matches its pinctrl interrupt-controller node. The
++ * parent IRQ is supplied by each board's device tree.
+  *
+  * Children use interrupt-parent = the eint phandle and interrupts =
+  * <EINT flags> (Linux IRQ_TYPE_*: 1 rising, 2 falling, 4 high, 8 low; both
+  * edges are not supported). EINT n is bit n % 32 of the register at
+  * offset + 4 * (n / 32). Register layout and handling as Linux
+- * drivers/pinctrl/mediatek/mtk-eint.c (Xiaomi viva-r-oss): MT6781 has 151
+- * AP EINTs; sens 1 = level, pol 1 = high/rising, mask 1 = masked, ack
+- * clears the latched status, dom_en routes the line to the AP.
++ * drivers/pinctrl/mediatek/mtk-eint.c: MT6781 has 151 AP EINTs and MT6853
++ * has 128. sens 1 = level, pol 1 = high/rising, mask 1 = masked, ack clears
++ * the latched status, dom_en routes the line to the AP.
+  *
+  * Only lines a driver registers are touched (Linux additionally sets every
+  * dom_en bit at probe). EINT lines that are GPIO pins must already be in
+@@ -19,7 +19,7 @@
+  */
+ #include <pexpert/arm64/board_config.h>
+ 
+-#if defined(MT6781)
++#if defined(MT6781) || defined(MT6853)
+ #include <IOKit/IOLib.h>
+ #include <IOKit/IOService.h>
+ #include <IOKit/IOPlatformExpert.h>
+@@ -27,6 +27,9 @@
+ #include <IOKit/IOInterrupts.h>
+ #include <IOKit/IODeviceTreeSupport.h>
+ #include <IOKit/IOMemoryDescriptor.h>
++#if defined(MT6853)
++#include <pexpert/pexpert.h>
++#endif
+ 
+ #define EINT_STA                0x000
+ #define EINT_ACK                0x040
+@@ -39,7 +42,11 @@
+ #define EINT_POL_CLR            0x380
+ #define EINT_DOM_EN             0x400
+ 
++#if defined(MT6781)
+ #define EINT_AP_NUM             151
++#else
++#define EINT_AP_NUM             128
++#endif
+ 
+ #define IRQ_TYPE_EDGE_RISING    1
+ #define IRQ_TYPE_EDGE_FALLING   2
+@@ -78,6 +85,20 @@
+ bool
+ MTKEINT::start(IOService *provider)
+ {
++#if defined(MT6853)
++	/* This is deliberately unavailable unless a loader grants EINT ownership
++	 * and a developer explicitly enables it. The cannong loader does not yet
++	 * supply this grant, so ordinary boots leave the controller untouched. */
++	uint32_t enabled = 0;
++	OSData *owned = OSDynamicCast(OSData, provider->getProperty("cannong-eint-owned"));
++	if (!PE_parse_boot_argn("mp_eint", &enabled, sizeof(enabled)) || enabled != 1 ||
++	    owned == NULL || owned->getLength() < sizeof(uint32_t) ||
++	    owned->getBytesNoCopy() == NULL ||
++	    *(const uint32_t *)owned->getBytesNoCopy() != 1) {
++		IOLog("EINT: MT6853 controller left untouched (ownership gate closed)\n");
++		return false;
++	}
++#endif
+ 	if (!IOInterruptController::start(provider)) {
+ 		return false;
+ 	}
+@@ -86,6 +107,20 @@
+ 		IOLog("EINT: cannot map registers\n");
+ 		return false;
+ 	}
++#if defined(MT6853)
++	/* Linux's MT6853 pio node names the EINT range through a phandle rather
++	 * than a direct reg property. Until the loader resolves that handoff, only
++	 * accept the verified AP EINT mapping and a range covering all registers. */
++	if (fMap->getPhysicalAddress() != (IOPhysicalAddress)0x1000b000 ||
++	    fMap->getLength() < 0x1000) {
++		IOLog("EINT: refusing unexpected MT6853 map pa=%llx len=%llx\n",
++		    (unsigned long long)fMap->getPhysicalAddress(),
++		    (unsigned long long)fMap->getLength());
++		fMap->release();
++		fMap = NULL;
++		return false;
++	}
++#endif
+ 	fRegs = (vm_offset_t)fMap->getVirtualAddress();
+ 
+ 	vectors = IONewZero(IOInterruptVector, EINT_AP_NUM);
+@@ -111,9 +146,15 @@
+ 	if (ret == kIOReturnSuccess) {
+ 		ret = provider->enableInterrupt(0);
+ 	}
++#if defined(MT6781)
+ 	IOLog("EINT: %s, %u lines, parent interrupt %s (0x%x); mask %08x %08x %08x %08x %08x\n",
+ 	    name->getCStringNoCopy(), EINT_AP_NUM, ret == kIOReturnSuccess ? "on" : "FAILED", ret,
+ 	    rd32(EINT_MASK), rd32(EINT_MASK + 4), rd32(EINT_MASK + 8), rd32(EINT_MASK + 12), rd32(EINT_MASK + 16));
++#else
++	IOLog("EINT: %s, %u lines, parent interrupt %s (0x%x); mask %08x %08x %08x %08x\n",
++	    name->getCStringNoCopy(), EINT_AP_NUM, ret == kIOReturnSuccess ? "on" : "FAILED", ret,
++	    rd32(EINT_MASK), rd32(EINT_MASK + 4), rd32(EINT_MASK + 8), rd32(EINT_MASK + 12));
++#endif
+ 	name->release();
+ 	registerService();
+ 	return ret == kIOReturnSuccess;
+@@ -184,7 +225,7 @@
+ 	return ret;
+ }
+ 
+-/* Primary interrupt context (GIC SPI 186 on CPU 0). */
++/* Primary interrupt context, entered from the board's cascaded GIC source. */
+ IOReturn
+ MTKEINT::handleInterrupt(void *refCon __unused, IOService *nub __unused, int source __unused)
+ {
+@@ -235,4 +276,4 @@
+ {
+ 	wr32(reg(EINT_MASK_CLR, (uint32_t)vectorNumber), 1u << (vectorNumber % 32));
+ }
+-#endif /* MT6781 */
++#endif /* MT6781 or MT6853 */
+--- a/iokit/KernelConfigTables.cpp
++++ b/iokit/KernelConfigTables.cpp
+@@ -34,6 +34,13 @@
+ 
+ const char * gIOKernelConfigTables =
+     "("
++#if defined(ARM64_BOARD_CONFIG_MT6853)
++    "   {"
++    "     'IOClass'         = MTKEINT;"
++    "     'IOProviderClass' = IOPlatformDevice;"
++    "     'IONameMatch'     = 'mediatek,mt6853-pinctrl';"
++    "   },"
++#endif
+ #if defined(ARM64_BOARD_CONFIG_MT6781)
+     "   {"
+     "     'IOClass'         = MapplePlatformExpert;"
+--- a/iokit/conf/files.arm64
++++ b/iokit/conf/files.arm64
+@@ -15,6 +15,7 @@
+ iokit/Kernel/arm/MappleWatchdog.cpp                               optional iokitcpp
+ iokit/Kernel/arm/MappleAMFI.cpp                                   optional iokitcpp
+ iokit/Kernel/arm/MappleSurface.cpp                                optional iokitcpp
++iokit/Kernel/arm/MTKEINT.cpp                                      optional iokitcpp
+ iokit/Kernel/arm/hid/MappleHID.cpp                                optional iokitcpp
+ iokit/Kernel/arm/hid/IOHIDEvent.cpp                              optional iokitcpp
+ iokit/Kernel/arm/hid/IOHIDEventServiceQueue.cpp                  optional iokitcpp

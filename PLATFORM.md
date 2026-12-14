@@ -95,18 +95,43 @@ hardware integration must only read the already-running controller; firmware
 download or reset sequencing needs separate evidence and review.
 
 The pinned MT6853 DT routes the pin controller's EINT output to GIC SPI 212;
-MT6853 exposes 128 AP EINT lines. The current common XNU `MTKEINT` and `MTKGPIO`
-drivers are compiled only for MT6781 and match its `mediatek,mt6781-eint` and
-`mediatek,mt6781-gpio` nodes. Cannong's live tree instead exposes
-`mediatek,apirq` at `0x1000b000` and generic `mediatek,gpio`; the MT6853 DT
-uses `mediatek,mt6853-pinctrl` with both the GPIO and EINT interfaces. The
-existing controller code therefore cannot safely own this touch IRQ or pins.
-Add a separate MT6853 GPIO/EINT implementation or a reviewed extension before
-the FTS service requests EINT 14. The SoC pin table assigns SPI4 to GPIO12/13/97/98
+MT6853 exposes 128 AP EINT lines. Cannong patch `0009-mt6853-eint.patch`
+extends the common XNU `MTKEINT` controller to recognize the MT6853 node and
+line count, and includes the source in the ARM64 kernel build. Its MT6853 path
+returns before mapping or reading registers unless both `mp_eint=1` and a
+four-byte `cannong-eint-owned=1` property are present. No loader supplies that
+property or boot argument today. If enabled later, it also rejects mappings
+unless index 0 is exactly `0x1000b000` and at least 0x1000 bytes long.
+
+This is an interrupt-controller implementation only; MT6853 GPIO and pinmux
+control are still absent. The driver also needs a working parent GIC interrupt
+controller before it can register its cascaded interrupt. The development
+profile currently excludes the common `MappleGIC` driver for this target, so
+the new EINT service cannot yet handle interrupts even if its ownership gate
+is opened. The loader must resolve the MT6853 pinctrl node's `reg_base_eint`
+phandle into the checked memory resource and provide the parent GIC SPI 212
+specifier. It must independently establish exclusive ownership before setting
+the property; the assertion itself is not proof of ownership. No EINT/GPIO
+interrupt has been delivered on the phone.
+
+The 2026-12-14 `make linux-build` compiled `MTKEINT.cpo` and linked its
+`MTKEINT::start` and interrupt-handler symbols into the unstripped ARM64
+kernel. SHA-256: `9d2454f9418c40e8ba109c5aaffb6ada99720536990882aa5ce5ca287e498e55`.
+This verifies compilation and linkage only; it does not exercise the closed
+gate or prove that the MT6853 provider, mapping, or parent interrupt works.
+
+The live recovery tree exposes `mediatek,apirq` at `0x1000b000` and generic
+`mediatek,gpio`; the pinned MT6853 DT uses `mediatek,mt6853-pinctrl` for both
+GPIO and EINT interfaces. The SoC pin table assigns SPI4 to GPIO12/13/97/98
 function 2, but the live cannong DT and LK handoff do not prove those muxes are
-set when XNU starts.
+set when XNU starts. The touch service must wait until EINT, GPIO/pinmux, SPI4,
+and the parent GIC are all integrated and the handoff contract is captured.
 
 Sources: [MT6853 controller nodes and interrupt route](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/arch/arm64/boot/dts/mediatek/mt6853.dts#L739-L779), [EINT line count](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/pinctrl/mediatek/pinctrl-mt6853.c#L1207-L1212), [SPI4 pin functions](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/pinctrl/mediatek/pinctrl-mtk-mt6853.h#L163-L180), and [MT6781-only XNU controller guards](https://github.com/open-mapple/xnu_kernel_mediatek_common/blob/9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c/iokit/Kernel/arm/MTKEINT.cpp#L1-L4).
+
+The register offsets and write semantics were checked against Linux's
+[MTK EINT driver](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/pinctrl/mediatek/mtk-eint.c)
+(GPL-2.0 hardware reference only; no Linux code is copied or linked).
 
 XNU service references at the pinned base revision:
 [MappleHIDTouch API](https://github.com/open-mapple/xnu_kernel_mediatek_common/blob/9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c/iokit/Kernel/arm/hid/MappleHIDTouch.h),
