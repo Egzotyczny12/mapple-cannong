@@ -83,3 +83,36 @@ pub fn run(path: &std::path::Path) -> ExitCode {
 fn rejects_truncated_header() {
     assert!(inspect(&[0xcf, 0xfa, 0xed, 0xfe]).is_err());
 }
+
+#[test]
+#[ignore = "requires a linked cannong development kernel"]
+fn validate_linked_kernel() {
+    let source = std::fs::read("out/cannong-kernel").unwrap();
+    let image = MachOFile64::<object::Endianness>::parse(&*source).unwrap();
+    assert!(inspect(&source).is_ok());
+    let code = image
+        .segments()
+        .find(|s| s.name() == Ok(Some("__TEXT_EXEC")))
+        .unwrap();
+    let mut bad = source.clone();
+    // In a 64-bit Mach header the subtype and file type start at 8 and 12.
+    for (offset, value) in [
+        (8, object::macho::CPU_SUBTYPE_ARM64E),
+        (12, object::macho::MH_DSYM),
+    ] {
+        bad[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        assert!(inspect(&bad).is_err());
+        bad.copy_from_slice(&source);
+    }
+    let marker = b"_cannong_console_replay";
+    for (pos, _) in source
+        .windows(marker.len())
+        .enumerate()
+        .filter(|(_, w)| *w == marker)
+    {
+        bad[pos] = b'!';
+    }
+    assert!(inspect(&bad).is_err());
+    let (offset, len) = code.file_range();
+    assert!(inspect(&source[..(offset + len - 1) as usize]).is_err());
+}

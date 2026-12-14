@@ -30,3 +30,16 @@ The check inspects ARM64 object format, definitions and references in the actual
 - The [Linux toolchain](https://github.com/Allenwdk/xnu-linux-toolchain/tree/961412e84745aa1a4c9a8183b583cbb6c7c95ba5) supplies the host compatibility files, MIG, IIG, linker wrappers, XNU patches and Firehose build script. Its host tool paths are resolved through PATH for Linux Mint. The script pins its component revisions.
 - The [UniXNU build driver](https://github.com/UniXNU/UniXNU/blob/46e733132a52b16fb92f12802cfbe244814e6f2b/scripts/build-xnu-4k-baseline.sh) and OneiOS kernel/build-linux.sh informed the host configuration. The cannong tree retains its own 16 KiB board definition.
 - The previous cannong scaffold informed machine selection, cache geometry and the Xcode 16 IORPC header compatibility change. Preserve upstream APSL and MIT notices in patches/. The dedicated build excludes foreign peripheral translation units. It does not initialize MT6781 hardware.
+
+## Local build result, 2026-12-14
+
+Linux linked the developmental MT6853 kernel using the macOS 13.5 compilation profile. The initial local build used staged dependencies and incremental fixes. A subsequent run of the committed linux-build target exported both files and checked their hashes. A full unattended build from an empty prefix remains unverified.
+
+| Local file under out/ | Bytes | SHA-256 for this build |
+| --- | ---: | --- |
+| cannong-kernel | 15734568 | 44b69e9fd6529e617f4e8c4099fad5550195bd13d4d4cf9e7f0b0e88db7aa9de |
+| cannong-kernel.unstripped | 19707328 | 16215d1b0eab02f7d8bcba79f9d073eaecbec78855e26537fb0d9052723630df |
+
+Run `cargo run --locked -- kernel-check out/cannong-kernel` and `cargo test --locked -- --include-ignored` after export. The checker uses the object crate to require plain ARM64 MH_EXECUTE, file-backed __TEXT, and the startup and console symbols in executable __TEXT_EXEC,__text. The integration test rejects truncated, arm64e, dSYM and missing-symbol inputs. LLVM reported no undefined symbols and an LC_UNIXTHREAD PC of 0xfffffe000749f488. This virtual address is not a physical placement recommendation.
+
+This is a kernel executable only. No loader, device tree handoff, USB gadget, iOS root or on-device boot has been validated. The compiler emitted warnings and the Linux toolchain uses development signing. Keep binaries and build logs local.

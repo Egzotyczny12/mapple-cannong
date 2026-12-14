@@ -5,6 +5,8 @@ Research fork for MT6853. No bootable cannong image exists here. Use the Makefil
 
 See [hardware evidence, pinned references and plan](REFS.md) and [upstream instructions for other phones](UPSTREAM.md).
 
+The [Linux build result](BUILD.md#local-build-result-2026-12-14) records a linked ARM64 development kernel and the checks performed on it.
+
 ## Host diagnostics
 
 Build with Cargo and run `cargo test`. Install the MIT-licensed op10tool and oneios-tool from the akshaynexus revisions in REFS.md. The dispatcher uses clap and delegates formats and transport to those tools. Set IOSPLUS10_ROOT to the absolute path of the matching checkout for live native logging. Its script configures a host network interface and can send time and keepalive packets.

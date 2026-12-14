@@ -16,7 +16,7 @@ Before a boot image can use a load window, capture the loader's actual memory an
 
 Read-only Android inspection resolved musb-hdrc to the platform device 11201000.mtu3_0 and its driver mtu3_phone. The diagnostic uses register definitions from drivers/usb/mtu3/mtu3_hw_regs.h at the Linux revision in REFS.md as a hardware reference only. The caller must establish clock and mapping ownership first. The reader ABI takes two unsigned 32-bit arguments (bank, byte offset) and returns a signed 64-bit value, negative on failure. Bank 0 is IPPC and bank 1 is the device MAC. The probe checks power, reset and VBUS before requesting the raw speed field. No callback is installed on hardware. No MMIO or USB packet was sent by this diagnostic.
 
-The next integration needs an MT6853 platform mapping callback, a kernel build target and a transport compatible with the host logger. Validate against an independent early console before relying on USB panic capture. No persistent log writes are enabled.
+The next integration needs an MT6853 platform mapping callback and a transport compatible with the host logger. Validate against an independent early console before relying on USB panic capture. No persistent log writes are enabled.
 
 ## Kernel target and early console
 
