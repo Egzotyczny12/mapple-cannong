@@ -21,7 +21,8 @@ evidence = Path("out/evidence.json")
 ctl = ["cargo", "run", "--quiet", "--locked", "--"]
 audit = subprocess.run(ctl + ["memory", evidence], stdout=subprocess.DEVNULL)
 assert audit.returncode == 2, "expected validated recovery evidence with placement blocked"
-hardware = json.loads(evidence.read_bytes())["hardware"]
+observation = json.loads(evidence.read_bytes())
+hardware = observation["hardware"]
 dram, = hardware["memory"]
 base = dram["base"]
 block = hardware["recovery_mblocks"]["kernel_addr_mb"]
@@ -122,9 +123,53 @@ def check(kernel, tree, resident_end):
     assert lo <= base + (pc - virt) < hi
 
 
+def check_high_window(kernel, tree):
+    # Realme 8i adt.py at 24708959dce68bd823aa645d5a5d2395a887e506.
+    spaced_start, limit = 0xc0000000, 0x13e000000
+    blocks = hardware["recovery_mblocks"]
+    dpm = blocks["DPM-reserved"]
+    assert spaced_start < dpm["base"] < limit
+    assert any(r["name"].endswith("-DPM-reserved") and r["base"] == dpm["base"]
+               for r in hardware["fixed_reservations"])
+    # Model the fallback layout only, with expansion disabled in this fixture.
+    granule = 32 << 20
+    start = (dpm["base"] + dpm["size"] + granule - 1) & -granule
+    assert start >= 1 << 32 and start < limit <= base + dram["size"]
+
+    def intersects(r):
+        return r["base"] < limit and r["base"] + r["size"] > start
+
+    assert not any(map(intersects, blocks.values()))
+    assert not any(map(intersects, observation["unexplained_iomem_gaps"]))
+    pending = [r["name"] for r in hardware["dynamic_reservations"]
+               if any(map(intersects, r["alloc_ranges"]))]
+    assert pending == ["/reserved-memory/zone-movable-cma-memory"]
+    chosen.props[1:] = [("dram-base", 0, struct.pack("<Q", start)),
+                        ("dram-size", 0, struct.pack("<Q", limit - start))]
+    fixture = pack.adt.serialize(root)
+    tree.write_bytes(fixture)
+    data, _ = pack.build(kernel, tree, "host-test-only mp_mem4g=0")
+    virt, pc, off, length, end, phys, size = struct.unpack_from("<7Q", data, 16)
+    assert (phys, phys + size) == (start, limit)
+    assert data[off:off+length] == fixture
+    rd = blocks["ramdisk_addr_mb"]
+    assert len(data) <= rd["size"] and rd["base"] + rd["size"] <= phys
+    top = ((phys + end - virt + length + 0x3fff) & ~0x3fff) + 0x4000
+    assert phys <= phys + pc - virt < top <= limit
+    count, = struct.unpack_from("<I", data, 12)
+    assert count > 0
+    for i in range(count):
+        va, span = struct.unpack_from("<2Q", data, 0x2a8 + 32*i)
+        assert virt <= va < va + span <= end
+    print(f"{kernel}: {(limit-start) >> 20} MiB test window avoids fixed blocks "
+          "and ramdisk but overlaps possible CMA allocation. Placement blocked.")
+
+
 with tempfile.TemporaryDirectory() as tmp:
     resident_end = measure_reference(Path(tmp))
     tree = Path(tmp) / "fixture.adt"
     tree.write_bytes(blob)
     for name in ("cannong-kernel", "cannong-kernel.unstripped"):
         check(Path("out") / name, tree, resident_end)
+    for name in ("cannong-kernel", "cannong-kernel.unstripped"):
+        check_high_window(Path("out") / name, tree)
