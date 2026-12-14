@@ -259,8 +259,8 @@ def check_board(blob, phys, size, limit):
     assert [n.name for n in cpus if n.prop("state") == b"running\0"] == ["cpu0"]
 
 
-def emulate(shim, data, tree, rd, dtb):
-    """Run loader_boot in isolated ARM64 RAM. Stop before the first XNU instruction."""
+def emulate(kernel, shim, data, tree, rd, dtb):
+    """Run loader_boot in isolated ARM64 RAM. Verify the first XNU trace record."""
     import shutil
     sys.path.insert(0, str(Path("out/host-deps").resolve()))
     from unicorn import Uc, UC_ARCH_ARM64, UC_MODE_ARM, UC_PROT_READ
@@ -286,6 +286,8 @@ def emulate(shim, data, tree, rd, dtb):
     args = (adt_pa + length + 16383) & ~16383
     assert args + 16384 <= phys + size
     machine = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
+    from unicorn.arm64_const import UC_CPU_ARM64_MAX
+    machine.ctl_set_cpu_model(UC_CPU_ARM64_MAX)
     machine.mem_map(lo, addr["_end"])
     machine.mem_write(lo, code)
     source = f"""/dts-v1/; / {{ chosen {{
@@ -317,6 +319,77 @@ def emulate(shim, data, tree, rd, dtb):
         va, span, pos, n = struct.unpack_from("<4Q", data, 0x2a8 + 32*i)
         assert machine.mem_read(phys+va-virt,span) == data[pos:pos+n]+bytes(span-n)
     print("ARM64 loader reached XNU entry with verified x0, segments, ADT and headless boot args")
+    syms = subprocess.check_output(["llvm-nm", "--defined-only", kernel], text=True)
+    wanted = {"_arm_init", "_start_first_cpu", "_bootstrap_pagetables",
+              "_early_console_mark", "_cannong_trace"}
+    symbols = {parts[2]: int(parts[0], 16) for parts in map(str.split, syms.splitlines())
+               if len(parts) == 3 and parts[2] in wanted}
+    first_cpu = phys + symbols["_start_first_cpu"] - virt
+    machine.emu_start(entry, first_cpu, count=2)
+    assert machine.reg_read(UC_ARM64_REG_PC) == first_cpu
+    import unicorn.arm64_const as arm
+    from unicorn import UC_HOOK_TLB_FILL, UC_TLB_VIRTUAL, UC_PROT_ALL
+    # Stop on the unique MSR SCTLR_EL1,x0 in the primary startup path.
+    startup = bytes(machine.mem_read(first_cpu, 1024))
+    msr = struct.pack("<I", 0xd5181000)
+    assert startup.count(msr) == 1
+    switch = first_cpu + startup.index(msr)
+    machine.emu_start(first_cpu, switch, count=200000)
+    assert machine.reg_read(UC_ARM64_REG_PC) == switch
+    root_pa = phys + symbols["_bootstrap_pagetables"] - virt
+    assert machine.reg_read(arm.UC_ARM64_REG_TTBR0_EL1) == root_pa
+    assert machine.reg_read(arm.UC_ARM64_REG_TTBR1_EL1) == root_pa + 16384
+    tcr = machine.cpr_read(3, 0, 2, 0, 2)
+    assert (tcr & 63, (tcr >> 16) & 63) == (17, 17)
+    assert ((tcr >> 14) & 3, (tcr >> 30) & 3) == (2, 1)
+
+    def translate(va):
+        # Only the two-level 16 KiB bootstrap tables and 32 MiB L2 blocks.
+        assert va >> 47 in (0, 0x1ffff)
+        root = root_pa + (va >> 63) * 16384
+        def descriptor(table, shift):
+            where = table + ((va >> shift) & 2047) * 8
+            return struct.unpack("<Q", machine.mem_read(where, 8))[0]
+        l1 = descriptor(root, 36)
+        assert l1 & 3 == 3
+        table = l1 & 0x0000ffffffffc000
+        assert table in (root_pa + 32768, root_pa + 49152)
+        block = descriptor(table, 25)
+        assert block & 0x401 == 0x401
+        return (block & 0x0000fffffe000000) | (va & 0x1ffffff)
+
+    target = symbols["_arm_init"]
+    assert translate(switch) == switch
+    assert translate(target) == phys + target - virt
+    assert translate(end) == adt_pa
+    assert translate(virt + args - phys) == args
+
+    def fill(uc, va, access, tlb, user):
+        tlb.paddr = translate(va)
+        tlb.perms = UC_PROT_ALL
+        return True
+
+    machine.ctl_set_tlb_mode(UC_TLB_VIRTUAL)
+    machine.hook_add(UC_HOOK_TLB_FILL, fill)
+    machine.emu_start(switch, target, count=512)
+    assert machine.reg_read(UC_ARM64_REG_PC) == target
+    assert machine.reg_read(UC_ARM64_REG_X0) == virt + args - phys
+    assert machine.cpr_read(3, 0, 1, 0, 0) & 1
+    print("XNU reached virtual arm_init with translated boot_args using software TLB")
+    marker = symbols["_early_console_mark"]
+    machine.emu_start(target, marker, count=512)
+    assert machine.reg_read(UC_ARM64_REG_PC) == marker
+    assert machine.reg_read(UC_ARM64_REG_X0) == 1
+    resume = machine.reg_read(arm.UC_ARM64_REG_LR)
+    machine.emu_start(marker, resume, count=2048)
+    assert machine.reg_read(UC_ARM64_REG_PC) == resume
+    trace = machine.mem_read(translate(symbols["_cannong_trace"]), 2056)
+    used, stopped = struct.unpack_from("<II", trace)
+    assert not stopped and trace[9:8+used] == b"01 arm_init entered (MMU on)\n"
+    print("Emulated trace:", trace[9:8+used].decode().strip())
+
+
+
 
 
 def check_high_window(kernel, tree):
@@ -357,7 +430,7 @@ def check_high_window(kernel, tree):
         va, span = struct.unpack_from("<2Q", data, 0x2a8 + 32*i)
         assert virt <= va < va + span <= end
     if "--emulate" in sys.argv:
-        emulate(tree.parent / "shim", data, tree, rd["base"], blocks["dtb_kernel_addr_mb"]["base"])
+        emulate(kernel, tree.parent / "shim", data, tree, rd["base"], blocks["dtb_kernel_addr_mb"]["base"])
     print(f"{kernel}: {(limit-start) >> 20} MiB ({size >> 20} managed + 1 panic) avoids fixed blocks "
           "and ramdisk but overlaps possible CMA allocation. Placement blocked.")
 
