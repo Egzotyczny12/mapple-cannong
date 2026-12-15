@@ -60,6 +60,9 @@ Patch 0002 adds MT6853 to the XNU machine list and selects ARMv8.2-A with plain 
 
 The boot CPU records up to 2047 bytes of numbered XNU stage labels in initialized kernel data beginning at arm_init. Labels are copied so no temporary pointer survives a translation-table change. Serial initialization followed by kprintf startup triggers replay if serial initialization succeeded. A hang before replay leaves only volatile memory. There is no persistent panic log or functioning USB transport yet.
 
+The first-boot logging references, their device-specific limits, and the MTU3
+integration gates are recorded in [docs/BOOT-DEBUG-PORT.md](docs/BOOT-DEBUG-PORT.md).
+
 The framebuffer path requires a future loader to verify exclusive scanout ownership before supplying a 32-bit `cannong-scanout-owned` value of 1 in the mapple-fbcon node. This assertion alone cannot establish ownership. The kernel also checks boot-video agreement, zero offset and rotation, 1080 × 2340 geometry, 32-bit depth, stride, 16 KiB alignment, and a single rounded frame inside the DRAM extent. No producer sets this property yet. No physical framebuffer address is compiled into the cannong console.
 
 Recovery currently carries an LK video tag for framebuffer `[0x7be80000,

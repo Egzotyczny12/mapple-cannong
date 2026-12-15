@@ -11,6 +11,17 @@ The [Linux build result](BUILD.md#local-build-result-2026-12-14) records a linke
 
 Build with Cargo and run `cargo test`. Install the MIT-licensed op10tool and oneios-tool from the akshaynexus revisions in REFS.md. The dispatcher uses clap and delegates formats and transport to those tools. Set IOSPLUS10_ROOT to the absolute path of the matching checkout for live native logging. Its script configures a host network interface and can send time and keepalive packets.
 
+Install the pinned host tools with:
+
+```sh
+cargo install --git https://github.com/akshaynexus/iOSPlus10 --rev 146e889430bab755329dde7104cc0fa002f44bfb op10tool
+cargo install --git https://github.com/akshaynexus/OneiOS --rev b948ddff02bd72a468ff755ec1b44f428212816e oneios-tool
+```
+
+The first-boot logging audit and the MTU3 transport gate are in
+[docs/BOOT-DEBUG-PORT.md](docs/BOOT-DEBUG-PORT.md). The native USB logger is not
+ready for a phone boot yet.
+
 Preview commands without contacting a phone.
 
 ```sh
