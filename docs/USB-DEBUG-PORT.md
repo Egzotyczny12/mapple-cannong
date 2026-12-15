@@ -175,9 +175,13 @@ vendor identity or MAC. Manufacturer, product, and MAC string descriptors are
 available; the serial number index is zero. Interface numbers are fixed at 0
 (control) and 1 (data) for this single-function configuration.
 
-The EP0 decoder handles device/configuration/string `GET_DESCRIPTOR`,
-`GET_STATUS`, `SET_ADDRESS`, `GET/SET_CONFIGURATION`, `GET/SET_INTERFACE`, and
-CDC `SET_ETHERNET_PACKET_FILTER`. It returns actions separately from the
+The EP0 decoder handles device, configuration, string, Device Qualifier, and
+Other-Speed Configuration `GET_DESCRIPTOR` requests for its USB 2.0
+full/high-speed pairing. The other-speed descriptor is generated from the same
+configuration with the opposite speed's bulk packet size and interrupt
+interval. It also handles `GET_STATUS`, `SET_ADDRESS`,
+`GET/SET_CONFIGURATION`, `GET/SET_INTERFACE`, and CDC
+`SET_ETHERNET_PACKET_FILTER`. It returns actions separately from the
 response so software state commits only after the control status stage. A
 future controller backend must also honor controller-specific staging; for
 example, the Linux MTU3 reference programs its address register in its standard
@@ -204,10 +208,10 @@ The source is pinned to Linux commit
 [`6192310`](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/usb/mtu3/mtu3_gadget_ep0.c)
 and remains a GPL-2.0 hardware reference; its implementation was not copied.
 
-The 88-byte configuration, request decoder, packet sequencer, and polled EP0
-PIO adapter compile into the ARM64 kernel object without Rust runtime imports.
-The adapter has not been run with real MTU3 registers or used for a hardware
-transfer.
+The 88-byte configuration and other-speed descriptors, Device Qualifier,
+request decoder, packet sequencer, and polled EP0 PIO adapter compile into the
+ARM64 kernel object without Rust runtime imports. The adapter has not been run
+with real MTU3 registers or used for a hardware transfer.
 
 ## Polled MTU3 EP0 PIO adapter
 

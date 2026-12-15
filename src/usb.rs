@@ -14,6 +14,8 @@ const ECM_PACKET_FILTER_MASK: u16 = 0x001f;
 const USB_DT_DEVICE: u8 = 1;
 const USB_DT_CONFIGURATION: u8 = 2;
 const USB_DT_STRING: u8 = 3;
+const USB_DT_DEVICE_QUALIFIER: u8 = 6;
+const USB_DT_OTHER_SPEED_CONFIGURATION: u8 = 7;
 const USB_REQ_GET_STATUS: u8 = 0;
 const USB_REQ_SET_ADDRESS: u8 = 5;
 const USB_REQ_GET_DESCRIPTOR: u8 = 6;
@@ -171,6 +173,21 @@ fn device_descriptor(config: &UsbConfig) -> [u8; DEVICE_DESCRIPTOR_BYTES] {
     ]
 }
 
+fn device_qualifier_descriptor() -> [u8; 10] {
+    [
+        10,
+        USB_DT_DEVICE_QUALIFIER,
+        0x00,
+        0x02, // USB 2.0
+        0xef,
+        0x02,
+        0x01, // composite device with IAD
+        64,
+        1, // one configuration
+        0,
+    ]
+}
+
 fn append<const N: usize>(destination: &mut [u8; N], used: &mut usize, bytes: &[u8]) -> bool {
     let Some(end) = used.checked_add(bytes.len()) else {
         return false;
@@ -228,6 +245,16 @@ fn configuration_descriptor(config: &UsbConfig) -> Result<[u8; CONFIG_DESCRIPTOR
     if used != CONFIG_DESCRIPTOR_BYTES {
         return Err(-1);
     }
+    Ok(descriptor)
+}
+
+fn other_speed_configuration_descriptor(
+    config: &UsbConfig,
+) -> Result<[u8; CONFIG_DESCRIPTOR_BYTES], i32> {
+    let mut other_speed = *config;
+    other_speed.speed ^= 1;
+    let mut descriptor = configuration_descriptor(&other_speed)?;
+    descriptor[1] = USB_DT_OTHER_SPEED_CONFIGURATION;
     Ok(descriptor)
 }
 
@@ -341,6 +368,14 @@ fn handle_setup(
                 }
                 USB_DT_CONFIGURATION if descriptor_index == 0 && setup.index == 0 => {
                     let descriptor = configuration_descriptor(config)?;
+                    copy_in_data(&descriptor, descriptor.len(), setup.length, output)
+                }
+                USB_DT_DEVICE_QUALIFIER if descriptor_index == 0 && setup.index == 0 => {
+                    let descriptor = device_qualifier_descriptor();
+                    copy_in_data(&descriptor, descriptor.len(), setup.length, output)
+                }
+                USB_DT_OTHER_SPEED_CONFIGURATION if descriptor_index == 0 && setup.index == 0 => {
+                    let descriptor = other_speed_configuration_descriptor(config)?;
                     copy_in_data(&descriptor, descriptor.len(), setup.length, output)
                 }
                 USB_DT_STRING
