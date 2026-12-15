@@ -49,6 +49,13 @@ The boot CPU records up to 2047 bytes of numbered XNU stage labels in initialize
 
 The framebuffer path requires a future loader to verify exclusive scanout ownership before supplying a 32-bit `cannong-scanout-owned` value of 1 in the mapple-fbcon node. This assertion alone cannot establish ownership. The kernel also checks boot-video agreement, zero offset and rotation, 1080 × 2340 geometry, 32-bit depth, stride, 16 KiB alignment, and a single rounded frame inside the DRAM extent. No producer sets this property yet. No physical framebuffer address is compiled into the cannong console.
 
+Recovery currently carries an LK video tag for framebuffer `[0x7be80000,
+0x7dc00000)`; its size is consistent with the recovery `fb0` geometry. This
+provides a board-specific starting point, but the XNU scanout gate stays closed
+until the loader confirms the range and the display engine's active scan
+address at its own handoff. See the observations and pinned parser source in
+[`REFS.md`](REFS.md).
+
 On Linux, the upstream product selector and ARM64 Mach-O console compilation succeeded. The standalone host harness exercised replay, copied labels, disabled output, buffer saturation and geometry rejection. Neither the complete kernel nor the serial and framebuffer integration ran on the phone.
 
 ### Dynamic request ambiguity

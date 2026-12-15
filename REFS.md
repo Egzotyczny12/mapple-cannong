@@ -4,6 +4,20 @@ The 2026-12-14 Android 15 ADB check reported M2007J22G, cannong, ro.board.platfo
 
 The 2026-12-14 read-only recovery ADB check reported `ro.product.model=Redmi Note 9T`, `ro.product.device=cannon`, and an empty `ro.soc.model`. `/proc/meminfo` reported 3,900,840 kB total RAM and `CmaTotal=CmaFree=458,752 kB` (448 MiB). The live DT's `/reserved-memory/zone-movable-cma-memory` requests `size=0x35000000` and `alloc-ranges=<0xc0000000 0x400000000>`, but has no `reg` property. `/proc/iomem` does not label a CMA interval, and recovery exposes neither `/sys/kernel/mm/cma` nor the CMA debugfs directory. This does not reveal the active CMA base, so the proposed high-memory placement remains blocked. The live DT reports PSCI `compatible=arm,psci-1.0`, `method=smc`, and `enable-method=psci` for all eight CPUs. This records the recovery firmware contract; XNU's SMC calls and PSCI CPU_ON remain untested, so secondary startup stays disabled. The recovery boot arguments report `LCM_name=dsi_vdo_j22_43_03_0c_lcm_drv`; the [public device-tree file list](https://github.com/AOSP-on-Cannon/device_xiaomi_cannon/blob/android-12/proprietary-files.txt#L874) includes a matching `dsi_panel_j22_43_03_0c_vdo_mi.xml` configuration, but identifying the panel maker/specification would require its contents.
 
+On 2026-12-15, the recovery's `/proc/device-tree/chosen/atag,videolfb`
+property decoded to primary framebuffer base `0x7be80000`, size
+`0x01d80000`, panel name `dsi_vdo_j22_43_03_0c_lcm_drv`, and `islcmfound=1`.
+The pinned MT6853 framebuffer driver defines this property as a 64-bit base,
+found flag, FPS, VRAM size and panel name, then consumes the base and size
+([layout](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/misc/mediatek/video/mt6853/videox/mtkfb.c#L2188-L2194),
+[parser](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/misc/mediatek/video/mt6853/videox/mtkfb.c#L2288-L2308)).
+Recovery `fb0` reports `virtual_size=1088,7104`, 32 bpp and stride 4352; this
+requires `0x01d7c000` bytes, within the tagged `0x01d80000` allocation rounded
+to 16 KiB. The observed range is `[0x7be80000,0x7dc00000)`. This is the
+recovery's inherited LK video tag and framebuffer configuration, not proof
+that the same range is exclusively owned or actively scanned at XNU handoff.
+No raw property was saved.
+
 After the fastboot query, `fastboot reboot recovery` returned `OKAY` and ADB recovery reappeared. No image, erase, or flash command was issued.
 
 ## Current read-only hardware recheck (2026-12-15)
