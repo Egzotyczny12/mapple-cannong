@@ -79,7 +79,11 @@ VCCQ unsupported. The Linux platform implementation sequences HCI, UniPro,
 MPHY, and crypto resets and vendor clocks; it is a GPL-2.0 hardware reference
 only, not XNU-ready code ([reset sequence](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/scsi/ufs/mediatek/mt6853/ufs-mtk-platform.c#L510-L595),
 [reset register definitions](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/scsi/ufs/mediatek/mt6853/ufs-mtk-platform.h#L40-L74)).
-No XNU UFS host driver or iOS storage operation has been verified on cannong.
+Open Mapple's shared XNU tree has a UFS driver, but it is guarded for MT6781
+and expects the bootloader to leave the host initialized; it is not cannong
+support. Its optional boot-record and persistent-log writes must not be
+carried into this port. See [storage port notes](docs/STORAGE-PORT.md). No
+XNU UFS request or iOS storage operation has been verified on cannong.
 Xiaomi's [product page](https://www.mi.com/global/product/redmi-note-9t/specs/)
 lists 4 GB + 128 GB as UFS 2.2 and 4 GB + 64 GB as UFS 2.1. The
 [observed Samsung part's catalog](https://mobileicchecker.com/ic/km5v8001dm-b622/)
@@ -233,10 +237,10 @@ tracker entry, not a result observed on cannong:
 
 The tracker's `components wifi` query returned no MediaTek/CONSYS component
 matching this handset; `components ufs` returned only UniXNU's `ShengUfs`
-for an SM8550 controller. These results do not identify a usable MT6853 Wi-Fi
-or UFS driver. Keep the populated Wi-Fi ADIE, UFS implementation details, and
-all iOS radio/storage support unknown until the hardware path is independently
-identified and evidenced.
+for an SM8550 controller. Static inspection also found Open Mapple's
+MT6781-only XNU UFS driver, but neither result identifies usable MT6853 UFS
+support. Keep the populated Wi-Fi ADIE and all iOS radio/storage support
+unknown until the hardware path is independently identified and evidenced.
 - Tracker same-chip record: the realme Narzo 30 Pro post reports iOS 16.7.16 with eight cores and touch, no GPU acceleration, and substantial remaining work ([source](https://www.reddit.com/r/hackios/comments/1xlq4qr/realme_narzo_30_pro_ios_16716_port)). The poster did not link an XNU repository; the comment asking for one has no reply in the captured thread. Treat this as a progress claim, not reusable code.
 - [realme-mediatek-dev/android_device_realme_RMX2117](https://github.com/realme-mediatek-dev/android_device_realme_RMX2117/tree/a716deda1ac142f33826431182ff029009d632b8) — branch `android-14.0`, commit `a716deda1ac142f33826431182ff029009d632b8`; Android device tree only.
 - [realme-mediatek-dev/android_kernel_realme_mt6853](https://github.com/realme-mediatek-dev/android_kernel_realme_mt6853/tree/005d1d308c16fc05d80407b61e241397cd4de313) — branch `android-12.0`, commit `005d1d308c16fc05d80407b61e241397cd4de313`; GPL-2.0 Linux hardware reference for the same SoC, not XNU code.
@@ -257,7 +261,7 @@ identified and evidenced.
 
 1. Confirm all memory exclusions, clocks, GICv3 and PSCI on MT6853 before placing an image. The [Narzo 30 Pro](https://hackios.appaiproxy.com/device/realme-narzo-30-pro) is the same SoC and Mali-G57 MC3. Its Reddit source reports touch and eight CPUs on iOS 16.7.16, boot in progress, and no GPU acceleration; no XNU repository is linked. The same-chip Linux repo above is hardware reference only.
 2. Keep the console visible on the inherited framebuffer. The realme device.conf uses an unrelated touch driver and writable storage. Do not boot those defaults. Identify the active J22 panel before DSI initialization.
-3. Use the MT6853 UFSHCI/MPHY description above to plan a host-driver bring-up after the screen path. Start with device descriptors and read-only capacity/block reads; keep media writes, UNMAP, format and RPMB disabled. The GPL Linux implementation is a hardware reference only. The Samsung part's UFS revision is still unresolved. Then use the observed FTS8719-family ID `0x872b` to guide the native SPI input path. The live keypad map assigns matrix bits 0/1 to volume up/down; power is PMIC-routed. Adapt the XNU keypad width and MT6359P power-key path instead of copying MT6781 values. No writing logs to userdata. iOSPlus10 patch 0367 assumes its own UFS layout. Patch 0360 needs a panic-safe polling transport. Mapple bsd/dev/usb_link.c targets MT6781 MUSB, whereas cannong uses MTU3. Port the transport before enabling UDP 5140 logging or 5141 control. Neither is operational yet; [docs/USB-DEBUG-PORT.md](docs/USB-DEBUG-PORT.md) records the controller gap and implementation gates.
+3. Use the MT6853 UFSHCI/MPHY description above to plan a host-driver bring-up after the screen path. The existing Open Mapple UFS driver is MT6781-only and assumes an initialized host; its write and persistent-log paths are excluded. Start with device descriptors and read-only capacity/block reads; keep media writes, UNMAP, format and RPMB disabled. The GPL Linux implementation is a hardware reference only. The Samsung part's UFS revision is still unresolved. See [storage port notes](docs/STORAGE-PORT.md). Then use the observed FTS8719-family ID `0x872b` to guide the native SPI input path. The live keypad map assigns matrix bits 0/1 to volume up/down; power is PMIC-routed. Adapt the XNU keypad width and MT6359P power-key path instead of copying MT6781 values. No writing logs to userdata. iOSPlus10 patch 0367 assumes its own UFS layout. Patch 0360 needs a panic-safe polling transport. Mapple bsd/dev/usb_link.c targets MT6781 MUSB, whereas cannong uses MTU3. Port the transport before enabling UDP 5140 logging or 5141 control. Neither is operational yet; [docs/USB-DEBUG-PORT.md](docs/USB-DEBUG-PORT.md) records the controller gap and implementation gates.
 4. Establish CPU rendering before GPU access. Read the device-specific [Mali-G57 MC3 port notes](docs/GPU-PORT.md): the Narzo 30 Pro has the exact MT6853/G57 MC3 and reports no GPU acceleration; Open Mapple's G57 MC2 Metal stack and the A22's G57 MC2 GLES stack are references, not proof for cannong. Review the GPL-3.0-or-later attribution terms before importing `mapple_gpu_mali`; keep APSL and MIT notices on kernel sources.
 5. Check HEVC separately for white snapshots. OneiOS kernel/patches/oneios-hosted/codec and runtime/bridges/encoder depend on Android MediaCodec. Native XNU cannot assume an Android host. Record Metal failures, memory pressure and GPU faults separately.
 6. Use the MT6853 CONSYS/AXI WLAN configuration as the radio hardware reference, then identify the populated ADIE before adapting Wi-Fi or Bluetooth. Confirm the amplifier and codec path before audio work. Test battery, thermal, radio and camera independently. No iOS subsystem has been proven on this phone.

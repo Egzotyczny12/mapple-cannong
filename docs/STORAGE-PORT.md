@@ -1,0 +1,80 @@
+# Cannong UFS port notes
+
+## Target evidence
+
+The handset exposes a Samsung `KM5V8001DM-B622` UFS device (revision `2302`).
+Xiaomi's [128 GB variant](https://www.mi.com/global/product/redmi-note-9t/specs/)
+is listed as UFS 2.2, while the [part catalog](https://mobileicchecker.com/ic/km5v8001dm-b622/)
+associates this chip with UFS 2.1; the actual UFS revision remains unresolved.
+Its MT6853 device tree describes UFSHCI at `0x11270000` (`0x2300` bytes), GIC
+SPI 105, two lanes in each direction, controller/UniPro/crypto clocks, and an
+MPHY window at `0x11fa0000` (`0xc000` bytes). The DT also records a fixed VCC
+supply, externally supplied VCCQ2, and unsupported VCCQ. See the pinned Linux
+source links in [REFS.md](../REFS.md).
+
+The Linux MT6853 implementation is useful for register definitions, reset and
+clock ordering, and PHY setup. It is GPL-2.0 and remains a hardware reference;
+its Linux implementation has not been copied into this APSL XNU tree.
+
+## Existing Open Mapple XNU code
+
+The shared kernel at
+[`9b1d659`](https://github.com/open-mapple/xnu_kernel_mediatek_common/blob/9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c/bsd/dev/mtk_ufs.c)
+contains a UFS block driver, but its compile guard is
+`ARM64_BOARD_CONFIG_MT6781` ([guard](https://github.com/open-mapple/xnu_kernel_mediatek_common/blob/9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c/bsd/dev/mtk_ufs.c#L23)).
+The realme 8i device config enables that path and uses the `xnusys` partition
+on LUN 2; this proves the implementation is used on that MT6781 board, not on
+cannong ([device config](https://github.com/open-mapple/xnu_device_realme_spaced/blob/24708959dce68bd823aa645d5a5d2395a887e506/device.conf#L13-L20)).
+
+The driver provides useful design references: polled SCSI commands, GPT
+partition discovery, 4 KiB device blocks exposed as 512-byte BSD sectors,
+contiguous DMA storage, explicit cache maintenance, and a bounded UFS request
+list takeover. Its initialization requires a `/mapple-ufs` device-tree node
+with `reg` ([initialization](https://github.com/open-mapple/xnu_kernel_mediatek_common/blob/9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c/bsd/dev/mtk_ufs.c#L1032-L1117)).
+It checks that HCE and the device/link and transfer-list-ready bits are
+already set and that the bootloader left no requests outstanding
+([host takeover](https://github.com/open-mapple/xnu_kernel_mediatek_common/blob/9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c/bsd/dev/mtk_ufs.c#L741-L771)).
+It then replaces the transfer-list base and starts a request list. It does
+not perform the MT6853 cold-start clock, reset, or MPHY sequence. The device
+tree node, DMA reachability, active host state, and cache behavior have not
+been established for cannong.
+
+The file is board-gated and cannot be treated as an MT6853 driver by changing
+only the build flag. The checked file has no per-file license header; the
+repository notice identifies Apple's XNU as APSL but does not clearly assign a
+license to this added file. Do not copy its implementation until that license
+is established. Keep cannong-specific work in the shared XNU port and preserve
+the source attribution if reuse is cleared.
+
+## Write paths to exclude
+
+The existing driver defaults to read-only, but `mp_ufsrw=1` enables writes.
+Its optional writable path includes a boot-record area and a periodic
+persistent console-log ring ([log path](https://github.com/open-mapple/xnu_kernel_mediatek_common/blob/9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c/bsd/dev/mtk_ufs.c#L1124-L1293)).
+The realme 8i device config explicitly passes `mp_ufsrw=1`; those settings are
+not suitable here. Cannong must not inherit that argument or these
+persistent-write features. Keep block writes, boot records, log persistence,
+UNMAP, FORMAT UNIT, and RPMB unavailable. Boot diagnostics must not use
+userdata; the external debug transport remains unproven.
+
+## Cannong bring-up gates
+
+1. Keep the controller path unclaimed until the final memory map and XNU page
+   allocator establish safe register mappings and physically reachable DMA
+   memory. The recovery memory map is not an LK handoff map; DMA placement is
+   still unknown.
+2. Resolve whether LK leaves UFSHCI initialized and the link active. If it
+   does not, derive the MT6853 clock, reset, power, and MPHY sequence from the
+   pinned Linux reference. Do not assume the MT6781 bootloader contract.
+3. Confirm the `/mapple-ufs` ADT description, UFSHCI address width, request
+   descriptor layout, alignment, cache maintenance, and DMA address limit for
+   MT6853 before submitting any request.
+4. The first native storage implementation should expose read-only discovery:
+   controller capability, device descriptors, capacity, and bounded block
+   reads. Keep write opcodes and persistent logging out of the cannong path.
+5. Only after read-only block access is understood should partition discovery
+   and the iOS root-image arrangement be designed. This work remains ahead of
+   the FTS8719 input path in the current bring-up order.
+
+No UFS request has been submitted by XNU on cannong, and no iOS storage
+operation is verified. This document records source research only.
