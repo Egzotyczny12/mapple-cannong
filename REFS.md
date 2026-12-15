@@ -171,6 +171,30 @@ interrupt assumptions. The realme 8i keymap is board-specific and must not be
 copied ([realme ADT](https://github.com/open-mapple/xnu_device_realme_spaced/blob/24708959dce68bd823aa645d5a5d2395a887e506/adt.py#L22-L32),
 [MT6366 service](https://github.com/open-mapple/xnu_kernel_mediatek_common/blob/9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c/iokit/Kernel/arm/hid/MT6358Keys.cpp#L1-L18)).
 
+The pinned MT6853 board tree gives the power key a separate MT6359 PMIC path.
+The PMIC interrupt controller enumerates 145 interrupts; its `mt-pmic` child
+maps PWRKEY press/release to IDs 48/50 and HOMEKEY press/release to 49/51.
+The PMIC interrupt output is GPIO/EINT 118, level high; the separate PMIC
+wrapper block has GIC SPI 220 and two windows at `0x10026000` and
+`0x10028000` ([SoC wrapper and PMIC node](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/arch/arm64/boot/dts/mediatek/mt6853.dts#L905-L940),
+[MT6359 interrupt mapping](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/arch/arm64/boot/dts/mediatek/mt6359p.dtsi#L14-L192),
+[IRQ numbers](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/include/dt-bindings/mfd/mt6359-irq.h#L67-L70)).
+The board Linux IRQ handler emits distinct down/up callbacks for those four
+interrupts ([handler](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/misc/mediatek/pmic/mt6359p/v1/pmic_irq.c#L607-L670)).
+
+Some MT6359 key register fields resemble MT6358: PSC interrupt enable/status
+registers are at `0x910`/`0x91c`, with press/release bits 0–3. However,
+MT6359 `TOPSTATUS` is at `0x02a`, while the existing XNU MT6358 implementation
+uses `0x028`; the existing PMIC service also depends on the MT6781 WACS2
+wrapper. MT6853 Linux selects a different PMIF `SWINF_2` transaction path
+([MT6359 register definitions](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/include/linux/mfd/mt6359p/registers.h#L20-L45),
+[MT6359 key fields](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/include/linux/mfd/mt6359p/registers.h#L395-L407),
+[MT6853 PMIF register map](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/soc/mediatek/mtk-pmic-wrap.c#L1444-L1490),
+[PMIF transaction path](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/soc/mediatek/mtk-pmic-wrap.c#L3050-L3115)).
+Thus only the PMIC key signal mapping is established from source; there is no
+cannong XNU PMIF or PMIC-key driver yet, and no loader grant for either the
+PMIF block or EINT 118. Treat Linux as GPL-2.0 hardware reference only.
+
 The live `ts_focal` GPIO specifiers point to pin 14 for IRQ and pin 15 for
 reset. The pinned MT6853 DT names the pin controller `mediatek,mt6853-pinctrl`,
 connects its EINT output to GIC SPI 212, and the pinctrl source sets the MT6853

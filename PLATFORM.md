@@ -198,11 +198,19 @@ scan state, GIC ownership and SPI 74 routing, plus exclusive ownership of the
 register range. No key event has been captured under XNU, so the code is
 unverified and the tracker state stays unknown.
 
-Power remains a separate path. Linux routes the power key through the PMIC,
-while cannong's kernel configuration selects MT6359P. The existing XNU
-`MT6358Keys` service targets MT6366; its PMIC register and interrupt behavior
-cannot be assumed compatible. The XNU power-key path remains disabled and
-unimplemented for cannong.
+Power remains a separate path. The MT6359P device tree maps PWRKEY press and
+release to PMIC IRQs 48/50 and routes the PMIC interrupt output through GPIO/
+EINT 118; the PMIF wrapper uses windows at `0x10026000` and `0x10028000`.
+Its PSC key interrupt fields are similar to MT6358, but MT6359 `TOPSTATUS`
+is at `0x02a` instead of the `0x028` used by the existing XNU MT6366 service.
+More importantly, the existing XNU wrapper uses the MT6781 WACS2 path, while
+MT6853 requires its PMIF `SWINF_2` transaction interface. No loader currently
+grants ownership of PMIF or EINT 118, so cannong's XNU power-key path remains
+disabled.
+The next code step is a read-only, gated MT6853 PMIF transport; only after its
+ownership, mapping, and initialized-state checks are defined should a
+MT6359P key service claim the PMIC line. Exact source links and IRQ details
+are in [`REFS.md`](REFS.md).
 
 The pinned MT6853 DT routes the pin controller's EINT output to GIC SPI 212;
 MT6853 exposes 128 AP EINT lines. Cannong patch `0009-mt6853-eint.patch`
