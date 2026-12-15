@@ -16,6 +16,22 @@ The Linux MT6853 implementation is useful for register definitions, reset and
 clock ordering, and PHY setup. It is GPL-2.0 and remains a hardware reference;
 its Linux implementation has not been copied into this APSL XNU tree.
 
+## Code reuse check
+
+The crates.io `ufs-core` crate reads Berkeley UFS/FFS filesystems; it does not
+drive Universal Flash Storage hardware or implement UFSHCI transfers
+([crate documentation](https://docs.rs/ufs-core/latest/ufs/)). The Linux Rust
+`drivers/rufs` work found in the repository search is an RFC under GPL-2.0 and
+uses Linux's kernel and DMA APIs, so it is not an import for this IOKit driver
+([RFC](https://lore-kernel.gnuweeb.org/rust-for-linux/8733vduwin.fsf@kernel.org/T/)).
+Fuchsia publishes a Rust UFSHCI driver and protocol document, but its driver is
+tied to Fuchsia DFv2; the protocol document is the reusable hardware reference
+([driver overview](https://fuchsia.googlesource.com/fuchsia/+/HEAD/src/devices/block/drivers/ufs/README.md),
+[protocol reference](https://fuchsia.googlesource.com/fuchsia/+/HEAD/src/devices/block/drivers/ufs/UFS_SPECIFICATION.md)).
+No suitable crates.io or existing port crate was found for the XNU-side UFSHCI
+transport, so the cannong controller layer remains original IOKit code and
+must keep its grant gates, bounded transfers, and read-only policy.
+
 ## Existing Open Mapple XNU code
 
 The shared kernel at
