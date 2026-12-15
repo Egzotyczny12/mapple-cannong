@@ -1,0 +1,494 @@
+diff --git a/iokit/Kernel/arm/MT6853PMIF.cpp b/iokit/Kernel/arm/MT6853PMIF.cpp
+index 6fb59c4..f994208 100644
+--- a/iokit/Kernel/arm/MT6853PMIF.cpp
++++ b/iokit/Kernel/arm/MT6853PMIF.cpp
+@@ -1,12 +1,14 @@
+ /*
+- * Cannong read-only MT6853 PMIF transport for the MT6359 PMIC.
++ * Cannong gated MT6853 PMIF transport for the MT6359 PMIC.
+  *
+  * It assumes that LK has already initialized the PMIF and SPI master. It
+- * never initializes clocks, resets, arbitration, or PMIC registers. A bounded
+- * read-only probe is enabled only with mp_pmif=1 and an exact four-byte
++ * never initializes clocks, resets, or arbitration. The identity/status probe
++ * only reads PMIC registers. It is enabled only with mp_pmif=1 and an exact four-byte
+  * cannong-pmif-owned=1 property from a loader that has established exclusive
+- * ownership, active clocks, and stable access to the PMIF resources. No
+- * current loader supplies that grant.
++ * ownership, active clocks, and stable access to the PMIF resources. The
++ * separate power-key API can change only PMIC interrupt registers and is
++ * unreachable until its own service gate also passes. No current loader
++ * supplies either grant.
+  *
+  * The register map and request sequence were independently derived from the
+  * pinned GPL Linux MT6853 PMIF driver; no Linux driver code is copied here.
+@@ -25,6 +27,7 @@
+ 
+ #define PMIF_INIT_DONE          0x000
+ #define PMIF_SWINF2_ACC         0xc80
++#define PMIF_SWINF2_WDATA       0xc84
+ #define PMIF_SWINF2_RDATA       0xc94
+ #define PMIF_SWINF2_VLD_CLR     0xca4
+ #define PMIF_SWINF2_STA         0xca8
+@@ -40,6 +43,22 @@
+ #define MT6359_PSC_INT_CON0     0x910
+ #define MT6359_PSC_INT_STATUS0  0x91c
+ #define MT6359_PSC_INT_RAW0     0x91e
++#define MT6359_PSC_INT_CON0_SET 0x912
++#define MT6359_PSC_PWRKEY_BITS  ((1u << 0) | (1u << 2))
++
++struct MT6359IRQGroup {
++	uint16_t enableBase;
++	uint16_t statusBase;
++	uint8_t registers;
++	const char *name;
++};
++
++static const MT6359IRQGroup gCannongIRQGroups[] = {
++	{ 0x1418, 0x1424, 1, "BUCK" }, { 0x1b14, 0x1b28, 2, "LDO" },
++	{ 0x0910, 0x091c, 1, "PSC" }, { 0x0528, 0x0534, 1, "SCK" },
++	{ 0x0c32, 0x0c4a, 2, "BM" }, { 0x0f92, 0x0f9e, 1, "HK" },
++	{ 0x2328, 0x2334, 1, "AUD" }, { 0x0188, 0x0194, 1, "MISC" },
++};
+ 
+ OSDefineMetaClassAndStructors(MT6853PMIF, IOService);
+ 
+@@ -101,7 +120,7 @@ MT6853PMIF::start(IOService *provider)
+ 		IOLog("PMIF: gated status read failed (%d)\n", ret);
+ 		return false;
+ 	}
+-	IOLog("PMIF: MT6359 read-only handoff hwid=%04x top=%04x topint=%04x psc=%04x/%04x/%04x\n",
++	IOLog("PMIF: MT6359 handoff hwid=%04x top=%04x topint=%04x psc=%04x/%04x/%04x\n",
+ 	    hwid, top, topint, pscEnable, pscStatus, pscRaw);
+ 	registerService();
+ 	MappleDTNub::publishChildren(this, provider);
+@@ -131,8 +150,17 @@ MT6853PMIF::readAllowed(uint32_t address) const
+ 	case MT6359_PSC_INT_RAW0:
+ 		return true;
+ 	default:
+-		return false;
++		break;
+ 	}
++	for (unsigned int g = 0; g < sizeof(gCannongIRQGroups) / sizeof(gCannongIRQGroups[0]); g++) {
++		for (unsigned int n = 0; n < gCannongIRQGroups[g].registers; n++) {
++			if (address == gCannongIRQGroups[g].enableBase + 6 * n ||
++			    address == gCannongIRQGroups[g].statusBase + 2 * n) {
++				return true;
++			}
++		}
++	}
++	return false;
+ }
+ 
+ bool
+@@ -170,4 +198,150 @@ MT6853PMIF::readPMIC(uint32_t address, uint32_t *value)
+ 	IOLockUnlock(fLock);
+ 	return kIOReturnSuccess;
+ }
++
++/* Write only PMIC interrupt-control or write-one-to-clear status registers. */
++IOReturn
++MT6853PMIF::writeInterruptRegister(uint32_t address, uint32_t value)
++{
++	bool allowed = address == MT6359_PSC_INT_CON0_SET && value == MT6359_PSC_PWRKEY_BITS;
++	for (unsigned int g = 0; !allowed && g < sizeof(gCannongIRQGroups) / sizeof(gCannongIRQGroups[0]); g++) {
++		for (unsigned int n = 0; n < gCannongIRQGroups[g].registers; n++) {
++			uint32_t enable = gCannongIRQGroups[g].enableBase + 6 * n;
++			uint32_t status = gCannongIRQGroups[g].statusBase + 2 * n;
++			if ((address == enable && value == 0) ||
++			    (address == status && value <= 0xffff)) {
++				allowed = true;
++				break;
++			}
++		}
++	}
++	if (!allowed || fRegs == 0 || fLock == NULL) {
++		return kIOReturnNotPermitted;
++	}
++	IOLockLock(fLock);
++	if (!waitState(PMIF_FSM_IDLE)) {
++		IOLockUnlock(fLock);
++		return kIOReturnTimeout;
++	}
++
++	/* MT6853 PMIF SWINF2 write command from the pinned Linux transport. */
++	wr32(PMIF_SWINF2_WDATA, value);
++	wr32(PMIF_SWINF2_ACC, (1u << 29) | address);
++	bool complete = waitState(PMIF_FSM_IDLE);
++	if (!complete && PMIF_SWINF2_FSM(rd32(PMIF_SWINF2_STA)) == PMIF_FSM_WFVLDCLR) {
++		/* Recover a read-valid state as the Linux transport does before retrying. */
++		wr32(PMIF_SWINF2_VLD_CLR, 1);
++		(void)waitState(PMIF_FSM_IDLE);
++	}
++	IOLockUnlock(fLock);
++	return complete ? kIOReturnSuccess : kIOReturnTimeout;
++}
++
++IOReturn
++MT6853PMIF::preparePowerKeyInterrupts(void)
++{
++	uint32_t hwid = 0;
++	if (readPMIC(MT6359_HWCID, &hwid) != kIOReturnSuccess || (hwid & 0xff00) != 0x5900) {
++		IOLog("PMIF: refusing PMIC IRQ setup for hwcid=%04x\n", hwid);
++		return kIOReturnNotPermitted;
++	}
++
++	/* First silence every LK-left interrupt source, as the Linux IRQ setup does. */
++	bool failed = false;
++	for (unsigned int g = 0; g < sizeof(gCannongIRQGroups) / sizeof(gCannongIRQGroups[0]); g++) {
++		for (unsigned int n = 0; n < gCannongIRQGroups[g].registers; n++) {
++			uint32_t address = gCannongIRQGroups[g].enableBase + 6 * n;
++			uint32_t enabled = 0;
++			if (readPMIC(address, &enabled) != kIOReturnSuccess) {
++				IOLog("PMIF: cannot read %s[%u] interrupt enable\n", gCannongIRQGroups[g].name, n);
++				failed = true;
++				continue;
++			}
++			if (enabled != 0 && writeInterruptRegister(address, 0) != kIOReturnSuccess) {
++				IOLog("PMIF: cannot disable %s[%u] interrupts (0x%04x)\n",
++				    gCannongIRQGroups[g].name, n, enabled);
++				failed = true;
++			} else if (enabled != 0) {
++				uint32_t verify = 0xffffffffu;
++				if (readPMIC(address, &verify) != kIOReturnSuccess || verify != 0) {
++					IOLog("PMIF: %s[%u] interrupt disable readback is 0x%04x\n",
++					    gCannongIRQGroups[g].name, n, verify);
++					failed = true;
++				}
++			}
++		}
++	}
++	if (failed) {
++		return kIOReturnIOError;
++	}
++	/* Clear only status bits observed after all interrupt enables are off. */
++	for (unsigned int g = 0; g < sizeof(gCannongIRQGroups) / sizeof(gCannongIRQGroups[0]); g++) {
++		for (unsigned int n = 0; n < gCannongIRQGroups[g].registers; n++) {
++			uint32_t address = gCannongIRQGroups[g].statusBase + 2 * n;
++			uint32_t pending = 0;
++			if (readPMIC(address, &pending) != kIOReturnSuccess) {
++				IOLog("PMIF: cannot read %s[%u] interrupt status\n", gCannongIRQGroups[g].name, n);
++				failed = true;
++				continue;
++			}
++			if (pending != 0) {
++				IOLog("PMIF: clearing %s[%u] pending IRQs 0x%04x\n",
++				    gCannongIRQGroups[g].name, n, pending);
++				if (writeInterruptRegister(address, pending) != kIOReturnSuccess) {
++					IOLog("PMIF: cannot acknowledge %s[%u] status\n", gCannongIRQGroups[g].name, n);
++					failed = true;
++				}
++			}
++		}
++	}
++	if (failed) {
++		return kIOReturnIOError;
++	}
++	uint32_t top = 0;
++	if (readPMIC(MT6359_TOP_INT_STATUS0, &top) != kIOReturnSuccess || (top & 0x01ff) != 0) {
++		IOLog("PMIF: unexpected PMIC top interrupt status before power-key enable: 0x%04x\n", top);
++		return kIOReturnIOError;
++	}
++
++	if (writeInterruptRegister(MT6359_PSC_INT_CON0_SET, MT6359_PSC_PWRKEY_BITS) != kIOReturnSuccess) {
++		(void)writeInterruptRegister(MT6359_PSC_INT_CON0, 0);
++		return kIOReturnIOError;
++	}
++	uint32_t enabled = 0;
++	if (readPMIC(MT6359_PSC_INT_CON0, &enabled) != kIOReturnSuccess ||
++	    (enabled & MT6359_PSC_PWRKEY_BITS) != MT6359_PSC_PWRKEY_BITS) {
++		IOLog("PMIF: power-key IRQ enable did not read back (psc=%04x)\n", enabled);
++		(void)writeInterruptRegister(MT6359_PSC_INT_CON0, 0);
++		return kIOReturnIOError;
++	}
++	return kIOReturnSuccess;
++}
++
++IOReturn
++MT6853PMIF::disablePowerKeyInterrupts(void)
++{
++	return writeInterruptRegister(MT6359_PSC_INT_CON0, 0);
++}
++
++IOReturn
++MT6853PMIF::takePowerKeyInterrupt(uint32_t *status)
++{
++	if (status == NULL) {
++		return kIOReturnBadArgument;
++	}
++	*status = 0;
++	uint32_t pending = 0;
++	IOReturn ret = readPMIC(MT6359_PSC_INT_STATUS0, &pending);
++	if (ret != kIOReturnSuccess) {
++		return ret;
++	}
++	if (pending != 0) {
++		ret = writeInterruptRegister(MT6359_PSC_INT_STATUS0, pending);
++		if (ret != kIOReturnSuccess) {
++			return ret;
++		}
++	}
++	*status = pending;
++	return kIOReturnSuccess;
++}
+ #endif /* MT6853 */
+diff --git a/iokit/Kernel/arm/MT6853PMIF.h b/iokit/Kernel/arm/MT6853PMIF.h
+index 711215b..1aa7934 100644
+--- a/iokit/Kernel/arm/MT6853PMIF.h
++++ b/iokit/Kernel/arm/MT6853PMIF.h
+@@ -1,9 +1,10 @@
+ /*
+- * Read-only MT6853 PMIF access to the MT6359 PMIC.
++ * Gated MT6853 PMIF access to the MT6359 PMIC.
+  *
+- * The transport exists only for a future explicitly gated PMIF probe. Its
+- * public read method accepts a small allow-list of PMIC status and identity
+- * registers; there is no PMIC write operation.
++ * Ordinary service startup only reads an allow-list of identity/status
++ * registers. The power-key path has a separate operation that only disables
++ * PMIC interrupt groups, acknowledges their status, and enables the power-key
++ * press/release bits.
+  */
+ #ifndef _IOKIT_ARM_MT6853_PMIF_H
+ #define _IOKIT_ARM_MT6853_PMIF_H
+@@ -12,6 +13,8 @@
+ #include <IOKit/IOLocks.h>
+ #include <IOKit/IOMemoryDescriptor.h>
+ 
++class CannongMT6359PowerKey;
++
+ class MT6853PMIF : public IOService {
+ 	OSDeclareDefaultStructors(MT6853PMIF);
+ 
+@@ -21,8 +24,13 @@ public:
+ 	IOReturn readPMIC(uint32_t address, uint32_t *value);
+ 
+ private:
++	friend class CannongMT6359PowerKey;
++	IOReturn preparePowerKeyInterrupts(void);
++	IOReturn disablePowerKeyInterrupts(void);
++	IOReturn takePowerKeyInterrupt(uint32_t *status);
+ 	bool waitState(uint32_t state);
+ 	bool readAllowed(uint32_t address) const;
++	IOReturn writeInterruptRegister(uint32_t address, uint32_t value);
+ 	inline uint32_t rd32(uint32_t offset)
+ 	{
+ 		return *(volatile uint32_t *)(fRegs + offset);
+diff --git a/iokit/Kernel/arm/hid/CannongMT6359PowerKey.cpp b/iokit/Kernel/arm/hid/CannongMT6359PowerKey.cpp
+new file mode 100644
+index 0000000..d8d2a6a
+--- /dev/null
++++ b/iokit/Kernel/arm/hid/CannongMT6359PowerKey.cpp
+@@ -0,0 +1,184 @@
++/*
++ * Cannong MT6359 PMIC power key as an HID consumer-control service.
++ *
++ * The PMIC's level-high EINT 118 line is registered only when both the
++ * mp_powerkey=1 boot argument and an exact cannong-powerkey-owned=1 provider
++ * property are present. The MT6853PMIF parent also needs its independent PMIF
++ * ownership grant. No current loader supplies these grants.
++ */
++#include <pexpert/arm64/board_config.h>
++
++#if defined(MT6853)
++#include <IOKit/IOLib.h>
++#include <IOKit/IOService.h>
++#include <IOKit/IOWorkLoop.h>
++#include <IOKit/IOInterruptEventSource.h>
++#include <pexpert/pexpert.h>
++
++#include "IOHIDEventService.h"
++#include "IOHIDEvent.h"
++#include "IOHIDUsageTables.h"
++#include "../MT6853PMIF.h"
++
++extern "C" uint64_t mach_absolute_time(void);
++
++#define MT6359_PSC_PWRKEY         (1u << 0)
++#define MT6359_PSC_PWRKEY_RELEASE (1u << 2)
++
++class CannongMT6359PowerKey : public IOHIDEventService {
++	OSDeclareDefaultStructors(CannongMT6359PowerKey);
++
++public:
++	virtual bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
++	virtual void free(void) APPLE_KEXT_OVERRIDE;
++	virtual IOWorkLoop *getWorkLoop(void) const APPLE_KEXT_OVERRIDE;
++
++protected:
++	virtual UInt32 getPrimaryUsagePage() APPLE_KEXT_OVERRIDE { return kHIDPage_Consumer; }
++	virtual UInt32 getPrimaryUsage() APPLE_KEXT_OVERRIDE { return kHIDUsage_Csmr_ConsumerControl; }
++	virtual UInt32 getProductID() APPLE_KEXT_OVERRIDE { return 0x6359; }
++	virtual OSString *getProduct() APPLE_KEXT_OVERRIDE { return OSString::withCString("MT6359 power key"); }
++
++private:
++	static bool hasOwnershipGrant(IOService *provider);
++	static void interruptOccurred(OSObject *owner, IOInterruptEventSource *src, int count);
++	void serviceInterrupt(void);
++	void sendPowerKey(bool down);
++
++	MT6853PMIF            *fPMIF;
++	IOWorkLoop             *fWorkLoop;
++	IOInterruptEventSource *fInterrupt;
++	bool                    fDown;
++	bool                    fOwnsPMICIRQ;
++	uint32_t                fInterrupts;
++};
++
++OSDefineMetaClassAndStructors(CannongMT6359PowerKey, IOHIDEventService);
++
++IOWorkLoop *
++CannongMT6359PowerKey::getWorkLoop(void) const
++{
++	return fWorkLoop;
++}
++
++bool
++CannongMT6359PowerKey::hasOwnershipGrant(IOService *provider)
++{
++	uint32_t enabled = 0;
++	OSData *owned = OSDynamicCast(OSData, provider->getProperty("cannong-powerkey-owned"));
++	return PE_parse_boot_argn("mp_powerkey", &enabled, sizeof(enabled)) && enabled == 1 &&
++	    owned != NULL && owned->getLength() == sizeof(uint32_t) &&
++	    owned->getBytesNoCopy() != NULL &&
++	    *(const uint32_t *)owned->getBytesNoCopy() == 1;
++}
++
++bool
++CannongMT6359PowerKey::start(IOService *provider)
++{
++	fPMIF = NULL;
++	fWorkLoop = NULL;
++	fInterrupt = NULL;
++	fDown = false;
++	fOwnsPMICIRQ = false;
++	fInterrupts = 0;
++	if (!hasOwnershipGrant(provider)) {
++		IOLog("PMIC KEYS: MT6853 power-key path left untouched (ownership gate closed)\n");
++		return false;
++	}
++	fPMIF = OSDynamicCast(MT6853PMIF, provider->getProvider());
++	if (fPMIF == NULL || !IOHIDEventService::start(provider)) {
++		IOLog("PMIC KEYS: no MT6853 PMIF parent\n");
++		return false;
++	}
++	fWorkLoop = IOWorkLoop::workLoop();
++	if (fWorkLoop == NULL) {
++		return false;
++	}
++	/* Register EINT 118 before changing PMIC interrupt enables. */
++	fInterrupt = IOInterruptEventSource::interruptEventSource(this,
++	    &CannongMT6359PowerKey::interruptOccurred, provider, 0);
++	if (fInterrupt == NULL || fWorkLoop->addEventSource(fInterrupt) != kIOReturnSuccess) {
++		IOLog("PMIC KEYS: cannot register the EINT 118 source\n");
++		return false;
++	}
++	IOReturn ret = fPMIF->preparePowerKeyInterrupts();
++	if (ret != kIOReturnSuccess) {
++		IOLog("PMIC KEYS: PMIC interrupt setup refused (%d)\n", ret);
++		return false;
++	}
++	fOwnsPMICIRQ = true;
++	IOLog("PMIC KEYS: MT6359 power key registered; initial state %s\n", fDown ? "down" : "up");
++	registerService();
++	fInterrupt->enable();
++	return true;
++}
++
++void
++CannongMT6359PowerKey::free(void)
++{
++	if (fInterrupt != NULL) {
++		fInterrupt->disable();
++		if (fWorkLoop != NULL) {
++			fWorkLoop->removeEventSource(fInterrupt);
++		}
++	}
++	if (fOwnsPMICIRQ && fPMIF != NULL) {
++		IOReturn ret = fPMIF->disablePowerKeyInterrupts();
++		if (ret != kIOReturnSuccess) {
++			IOLog("PMIC KEYS: failed to disable PMIC power-key IRQs on stop (%d)\n", ret);
++		}
++	}
++	OSSafeReleaseNULL(fInterrupt);
++	IOHIDEventService::free();
++	OSSafeReleaseNULL(fWorkLoop);
++}
++
++void
++CannongMT6359PowerKey::interruptOccurred(OSObject *owner, IOInterruptEventSource *src __unused,
++    int count __unused)
++{
++	CannongMT6359PowerKey *self = OSDynamicCast(CannongMT6359PowerKey, owner);
++	if (self != NULL) {
++		self->serviceInterrupt();
++	}
++}
++
++void
++CannongMT6359PowerKey::sendPowerKey(bool down)
++{
++	fDown = down;
++	IOLog("PMIC KEYS: power %s\n", down ? "down" : "up");
++	IOHIDEvent *event = IOHIDEvent::keyboardEvent(mach_absolute_time(), kHIDPage_Consumer,
++	    kHIDUsage_Csmr_Power, down);
++	if (event != NULL) {
++		dispatchEvent(event);
++		event->release();
++	}
++}
++
++/* EINT level is held while PMIF reads and acknowledges the PSC status. */
++void
++CannongMT6359PowerKey::serviceInterrupt(void)
++{
++	fInterrupts++;
++	uint32_t status = 0;
++	IOReturn ret = fPMIF->takePowerKeyInterrupt(&status);
++	if (ret != kIOReturnSuccess) {
++		IOLog("PMIC KEYS: PSC status/ack failed at interrupt %u (%d); masking key IRQ\n",
++		    fInterrupts, ret);
++		if (fPMIF->disablePowerKeyInterrupts() == kIOReturnSuccess) {
++			fOwnsPMICIRQ = false;
++		}
++		fInterrupt->disable();
++		return;
++	}
++	/* Linux dispatches distinct MT6359 press and release hwirqs. Preserve both
++	 * if a short tap sets both status bits before this work-loop callback. */
++	if (status & MT6359_PSC_PWRKEY) {
++		sendPowerKey(true);
++	}
++	if (status & MT6359_PSC_PWRKEY_RELEASE) {
++		sendPowerKey(false);
++	}
++}
++#endif /* MT6853 */
+diff --git a/iokit/KernelConfigTables.cpp b/iokit/KernelConfigTables.cpp
+index a7a2ca4..f3f0101 100644
+--- a/iokit/KernelConfigTables.cpp
++++ b/iokit/KernelConfigTables.cpp
+@@ -61,6 +61,11 @@ const char * gIOKernelConfigTables =
+     "     'IONameMatch'     = 'mediatek,mt6853-pwrap';"
+     "   },"
+     "   {"
++    "     'IOClass'         = CannongMT6359PowerKey;"
++    "     'IOProviderClass' = MappleDTNub;"
++    "     'IONameMatch'     = 'mediatek,mt6359-pmic';"
++    "   },"
++    "   {"
+     "     'IOClass'         = CannongFTS8719;"
+     "     'IOProviderClass' = IOPlatformDevice;"
+     "     'IONameMatch'     = 'mediatek,gpio';"
+diff --git a/iokit/conf/files.arm64 b/iokit/conf/files.arm64
+index 4e38878..61f1025 100644
+--- a/iokit/conf/files.arm64
++++ b/iokit/conf/files.arm64
+@@ -21,6 +21,7 @@ iokit/Kernel/arm/MTKDTNub.cpp                                     optional iokit
+ iokit/Kernel/arm/MT6853PMIF.cpp                                   optional iokitcpp
+ iokit/Kernel/arm/CannongGPIOProbe.cpp                             optional iokitcpp
+ iokit/Kernel/arm/hid/CannongFTS8719.cpp                           optional iokitcpp
++iokit/Kernel/arm/hid/CannongMT6359PowerKey.cpp                    optional iokitcpp
+ iokit/Kernel/arm/hid/MappleHID.cpp                                optional iokitcpp
+ iokit/Kernel/arm/hid/MTKKeypad.cpp                                optional iokitcpp
+ iokit/Kernel/arm/hid/IOHIDEvent.cpp                              optional iokitcpp

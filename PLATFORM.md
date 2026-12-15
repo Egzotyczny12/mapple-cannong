@@ -210,16 +210,18 @@ for identity and status registers, bounded FSM waits, exact mapping checks,
 and both `mp_pmif=1` and a four-byte `cannong-pmif-owned=1` grant. The loader
 must also prove exclusive ownership, active clocks, and stable access to the
 PMIF resources. The service checks the LK initialized state before issuing
-reads. Those reads still require
-PMIF command/ack MMIO writes, but the code has no PMIC-register write path.
-No loader currently grants ownership of PMIF or EINT 118; the patch is not
-built or run, and the XNU power-key path remains disabled. The next code step
-is enabled by patch `0015-mt6853-pmic-nubs.patch`, which shares the existing
-device-tree child publisher with MT6853 and publishes the PMIC subtree after
-the gated probe succeeds. This prepares the service hierarchy only. A future
-MT6359P key service still needs a separately gated EINT 118 handler and a
-narrow PMIC interrupt enable/ack path. Exact source links and IRQ details are
-in [`REFS.md`](REFS.md).
+reads. Those reads still require PMIF command/ack MMIO writes.
+
+Patch `0015-mt6853-pmic-nubs.patch` shares the existing device-tree child
+publisher with MT6853 so the gated PMIF service can expose the PMIC subtree.
+Patch `0016-mt6853-powerkey.patch` adds a separate service gate for the
+MT6359P power key. It first registers the PMIC child on EINT 118, then uses a
+restricted PMIF write path to disable the known PMIC interrupt groups, clear
+their pending status, and enable only PWRKEY press/release. Linux's distinct
+press/release IRQ behavior drives the HID events; no TOPSTATUS polarity is
+assumed. This code has not been built or run. No loader grants PMIF, EINT, or
+power-key ownership, so the key path remains inactive. Exact sources and IRQ
+details are in [`REFS.md`](REFS.md).
 
 The pinned MT6853 DT routes the pin controller's EINT output to GIC SPI 212;
 MT6853 exposes 128 AP EINT lines. Cannong patch `0009-mt6853-eint.patch`

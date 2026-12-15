@@ -194,9 +194,8 @@ wrapper. MT6853 Linux selects a different PMIF `SWINF_2` transaction path
 Patch `0014-mt6853-pmif-read.patch` adds a gated XNU PMIF probe. Its PMIC read
 allow-list covers the identity, top status, top interrupt status and PSC key
 status registers; it requires a PMIF ownership grant and initialized-state
-checks, and contains no PMIC-register write path. It has not been built or
-run. There is still no MT6359P key event service or loader grant for PMIF or
-EINT 118. Treat Linux as GPL-2.0 hardware reference only.
+checks. In that patch alone, there is no PMIC-register write method. It has
+not been built or run. Treat Linux as GPL-2.0 hardware reference only.
 
 The Linux PMIC IRQ path clarifies the XNU key-service boundary: GPIO/EINT 118
 is the outer active-high PMIC interrupt. Its handler reads top status at
@@ -218,6 +217,23 @@ Patch `0015-mt6853-pmic-nubs.patch` moves the existing nested-device-tree nub
 helper out of the MT6781-only PMIC wrapper and makes the gated MT6853 PMIF
 publish its PMIC children. This enables future matching of the `mt6359-pmic`
 and `mt-pmic` nodes without enabling or acknowledging any PMIC interrupt.
+
+Patch `0016-mt6853-powerkey.patch` adds a separate `mp_powerkey=1` plus
+four-byte `cannong-powerkey-owned=1` gate on the `mt6359-pmic` child. Its
+IOInterruptEventSource must successfully register against EINT 118 before it
+touches PMIC interrupt state; the existing EINT service still requires its
+own `mp_eint=1` and `cannong-eint-owned=1` grant, while the parent PMIF has
+its independent gate. The private PMIF write path accepts only zero writes
+to known interrupt-enable registers, write-one-to-clear values for known
+interrupt-status registers, and the exact PSC PWRKEY press/release SET mask.
+The service disables known interrupt groups, clears observed pending bits,
+then enables only PSC power-key press/release and acknowledges those events
+through the bounded PMIF transport. It follows Linux's separate press/release
+IRQs instead of inferring key state from an unverified TOPSTATUS polarity.
+This remains unbuilt and unrun; no loader currently provides any of the three
+ownership grants. Enabling the gate also takes over the PMIC interrupt groups
+and clears their pending status, so it remains off until that handoff is
+explicitly established.
 
 The live `ts_focal` GPIO specifiers point to pin 14 for IRQ and pin 15 for
 reset. The pinned MT6853 DT names the pin controller `mediatek,mt6853-pinctrl`,
