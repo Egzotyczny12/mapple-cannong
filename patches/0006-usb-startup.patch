@@ -1,11 +1,35 @@
 --- a/osfmk/arm/arm_init.c
 +++ b/osfmk/arm/arm_init.c
-@@ -336,6 +336,39 @@
+@@ -336,6 +336,69 @@
   */
  
  #if defined(MT6853)
 +#if DEVELOPMENT || DEBUG
-+extern int cannong_mtu3_probe(uint32_t, uint32_t, uintptr_t (*)(uint64_t, size_t));
++extern int cannong_mtu3_dma_sync(size_t, size_t, uint32_t,
++    void (*)(vm_offset_t, size_t), void (*)(vm_offset_t, size_t));
++
++int
++cannong_mtu3_dma_cache_sync(size_t offset, size_t length, uint32_t operation)
++{
++	return cannong_mtu3_dma_sync(offset, length, operation,
++	    CleanPoC_DcacheRegion, FlushPoC_DcacheRegion);
++}
++
++struct cannong_mtu3_snapshot {
++	uint32_t valid;
++	int32_t status;
++	uint32_t infra_clock_gate;
++	uint32_t infra_dma_gate;
++	uint32_t pll_power;
++	uint32_t ippc_status;
++	uint32_t ippc_usb2_status;
++	uint32_t ippc_power;
++	uint32_t ippc_usb2_port;
++	uint32_t ippc_otg_status;
++	uint32_t mac_device_speed;
++};
++extern int cannong_mtu3_probe_snapshot(uint32_t, uint32_t,
++    uintptr_t (*)(uint64_t, size_t), struct cannong_mtu3_snapshot *);
 +
 +static uintptr_t
 +cannong_device_page(uint64_t physical, size_t length)
@@ -31,16 +55,22 @@
 +		return;
 +	}
 +	early_console_mark(21, "MTU3 sampling");
-+	int status = cannong_mtu3_probe(mode, *owned, cannong_device_page);
++	struct cannong_mtu3_snapshot sample = {0};
++	int status = cannong_mtu3_probe_snapshot(mode, *owned,
++	    cannong_device_page, &sample);
 +	early_console_mark(22, status < 0 ? "MTU3 sample refused" : "MTU3 sample complete");
-+	kprintf("MTU3 status %d\n", status);
++	kprintf("MTU3 status=%d valid=%x infra=%x dma=%x pll=%x ippc=%x u2sts=%x devpdn=%x u2port=%x otg=%x speed=%x\n",
++	    status, sample.valid, sample.infra_clock_gate, sample.infra_dma_gate,
++	    sample.pll_power, sample.ippc_status, sample.ippc_usb2_status,
++	    sample.ippc_power, sample.ippc_usb2_port, sample.ippc_otg_status,
++	    sample.mac_device_speed);
 +}
 +#endif
 +
  static void
  cannong_print_char(char c)
  {
-@@ -550,6 +583,9 @@
+@@ -550,6 +613,9 @@
  	kernel_startup_initialize_upto(STARTUP_SUB_KPRINTF);
  	kprintf("kprintf initialized\n");
  	early_console_mark(20, "kprintf startup complete");

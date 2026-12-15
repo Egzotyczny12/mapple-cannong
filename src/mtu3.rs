@@ -292,6 +292,34 @@ const IPPC: u32 = 0;
 const MAC: u32 = 1;
 const READY: u32 = (1 << 10) | (1 << 8) | 1;
 
+const SNAP_INFRA_CLOCK: u32 = 1 << 0;
+const SNAP_INFRA_DMA: u32 = 1 << 1;
+const SNAP_PLL_POWER: u32 = 1 << 2;
+const SNAP_IPPC_STATUS: u32 = 1 << 3;
+const SNAP_IPPC_USB2_STATUS: u32 = 1 << 4;
+const SNAP_IPPC_POWER: u32 = 1 << 5;
+const SNAP_IPPC_USB2_PORT: u32 = 1 << 6;
+const SNAP_IPPC_OTG_STATUS: u32 = 1 << 7;
+const SNAP_MAC_DEVICE_SPEED: u32 = 1 << 8;
+
+/// Whitelisted MT6853 register values from one read-only controller sample.
+/// `valid` indicates which registers were reached before a gate failed.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Mtu3Snapshot {
+    pub valid: u32,
+    pub status: i32,
+    pub infra_clock_gate: u32,
+    pub infra_dma_gate: u32,
+    pub pll_power: u32,
+    pub ippc_status: u32,
+    pub ippc_usb2_status: u32,
+    pub ippc_power: u32,
+    pub ippc_usb2_port: u32,
+    pub ippc_otg_status: u32,
+    pub mac_device_speed: u32,
+}
+
 /// Return raw SSUSB_DEV_SPEED (0..7), or a negative diagnostic.
 /// -1 = no reader, -2 = read failed, -3 = clocks/reset, -4 = no VBUS.
 #[no_mangle]
@@ -332,6 +360,29 @@ impl Mapping {
 /// throughout. Gate checks cannot establish access rights or enable clocks.
 #[no_mangle]
 pub unsafe extern "C" fn cannong_mtu3_mapped(infra: Mapping, pll: Mapping, usb: Mapping) -> i32 {
+    let mut snapshot = Mtu3Snapshot::default();
+    unsafe { cannong_mtu3_mapped_snapshot(infra, pll, usb, &mut snapshot) }
+}
+
+/// Collect a gated, read-only snapshot of the MT6853 clocks and USB2 device
+/// state. Invalid output pointers return -12; no controller register is
+/// written. The caller must provide exclusive, stable, uncached mappings.
+///
+/// # Safety
+/// `output` must be writable and non-overlapping with the mapped device pages.
+/// The mappings must meet the same ownership and lifetime requirements as
+/// `cannong_mtu3_mapped`.
+#[no_mangle]
+pub unsafe extern "C" fn cannong_mtu3_mapped_snapshot(
+    infra: Mapping,
+    pll: Mapping,
+    usb: Mapping,
+    output: *mut Mtu3Snapshot,
+) -> i32 {
+    if output.is_null() {
+        return -12;
+    }
+    let mut snapshot = Mtu3Snapshot::default();
     if !infra.matches(INFRA_PAGE)
         || !pll.matches(PLL_PAGE)
         || !usb.matches(USB_PA)
@@ -339,23 +390,37 @@ pub unsafe extern "C" fn cannong_mtu3_mapped(infra: Mapping, pll: Mapping, usb: 
         || infra.page == usb.page
         || pll.page == usb.page
     {
-        return -6;
+        snapshot.status = -6;
+    } else {
+        let status = unsafe { check_clocked(infra.page, pll.page, usb.page, &mut snapshot) };
+        snapshot.status = status;
     }
-    let status = unsafe { check_clocked(infra.page, pll.page, usb.page) };
-    LAST.store(status, Ordering::Relaxed);
-    status
+    LAST.store(snapshot.status, Ordering::Relaxed);
+    unsafe { output.write(snapshot) };
+    snapshot.status
 }
 
-unsafe fn check_clocked(infra: *const u8, pll: *const u8, page: *const u8) -> i32 {
+unsafe fn check_clocked(
+    infra: *const u8,
+    pll: *const u8,
+    page: *const u8,
+    snapshot: &mut Mtu3Snapshot,
+) -> i32 {
     // INFRACFG_AO starts 0x1000 into its XNU page. Gate status is active-low.
-    if unsafe { infra.add(0x10ac).cast::<u32>().read_volatile() } & ((1 << 31) | 2) != 0 {
+    snapshot.infra_clock_gate = unsafe { infra.add(0x10ac).cast::<u32>().read_volatile() };
+    snapshot.valid |= SNAP_INFRA_CLOCK;
+    if snapshot.infra_clock_gate & ((1 << 31) | 2) != 0 {
         return -8;
     }
-    if unsafe { infra.add(0x10d8).cast::<u32>().read_volatile() } & (1 << 31) != 0 {
+    snapshot.infra_dma_gate = unsafe { infra.add(0x10d8).cast::<u32>().read_volatile() };
+    snapshot.valid |= SNAP_INFRA_DMA;
+    if snapshot.infra_dma_gate & (1 << 31) != 0 {
         return -9;
     }
     // USBPLL power on, isolation clear, enable set. This does not prove lock.
-    if unsafe { pll.add(0x3cc).cast::<u32>().read_volatile() } & 7 != 5 {
+    snapshot.pll_power = unsafe { pll.add(0x3cc).cast::<u32>().read_volatile() };
+    snapshot.valid |= SNAP_PLL_POWER;
+    if snapshot.pll_power & 7 != 5 {
         return -10;
     }
     sample(|bank, offset| {
@@ -365,7 +430,35 @@ unsafe fn check_clocked(infra: *const u8, pll: *const u8, page: *const u8) -> i3
             _ => return None,
         };
         // Whitelisted offsets are word aligned and inside the single page.
-        Some(unsafe { page.add(index as usize).cast::<u32>().read_volatile() })
+        let value = unsafe { page.add(index as usize).cast::<u32>().read_volatile() };
+        match (bank, offset) {
+            (IPPC, 0x08) => {
+                snapshot.ippc_power = value;
+                snapshot.valid |= SNAP_IPPC_POWER;
+            }
+            (IPPC, 0x10) => {
+                snapshot.ippc_status = value;
+                snapshot.valid |= SNAP_IPPC_STATUS;
+            }
+            (IPPC, 0x14) => {
+                snapshot.ippc_usb2_status = value;
+                snapshot.valid |= SNAP_IPPC_USB2_STATUS;
+            }
+            (IPPC, 0x18) => {
+                snapshot.ippc_otg_status = value;
+                snapshot.valid |= SNAP_IPPC_OTG_STATUS;
+            }
+            (IPPC, 0x50) => {
+                snapshot.ippc_usb2_port = value;
+                snapshot.valid |= SNAP_IPPC_USB2_PORT;
+            }
+            (MAC, 0x800) => {
+                snapshot.mac_device_speed = value;
+                snapshot.valid |= SNAP_MAC_DEVICE_SPEED;
+            }
+            _ => {}
+        }
+        Some(value)
     })
 }
 
@@ -540,10 +633,44 @@ pub unsafe extern "C" fn cannong_mtu3_probe(
     owned: u32,
     mapper: Option<extern "C" fn(u64, usize) -> usize>,
 ) -> i32 {
-    let Some(mapper) = mapper else { return -1 };
+    let mut snapshot = Mtu3Snapshot::default();
+    unsafe { cannong_mtu3_probe_snapshot(mode, owned, mapper, &mut snapshot) }
+}
+
+/// Gated read-only controller probe that also returns the register values it
+/// reached. The output's `valid` mask distinguishes unread fields from zero.
+///
+/// # Safety
+/// `output` must be writable and non-overlapping with device mappings. If both
+/// gates are granted, the loader must hold the MTU3 power, clocks, and PHY
+/// stable and assign the peripheral exclusively to XNU.
+#[no_mangle]
+pub unsafe extern "C" fn cannong_mtu3_probe_snapshot(
+    mode: u32,
+    owned: u32,
+    mapper: Option<extern "C" fn(u64, usize) -> usize>,
+    output: *mut Mtu3Snapshot,
+) -> i32 {
+    if output.is_null() {
+        return -12;
+    }
+    let mut snapshot = Mtu3Snapshot::default();
+    let Some(mapper) = mapper else {
+        snapshot.status = -1;
+        LAST.store(-1, Ordering::Relaxed);
+        unsafe { output.write(snapshot) };
+        return -1;
+    };
     match map_owned(mode, owned, |pa, len| mapper(pa, len)) {
-        Ok([infra, pll, usb]) => unsafe { cannong_mtu3_mapped(infra, pll, usb) },
-        Err(code) => code,
+        Ok([infra, pll, usb]) => unsafe {
+            cannong_mtu3_mapped_snapshot(infra, pll, usb, output)
+        },
+        Err(code) => {
+            snapshot.status = code;
+            LAST.store(code, Ordering::Relaxed);
+            unsafe { output.write(snapshot) };
+            code
+        }
     }
 }
 

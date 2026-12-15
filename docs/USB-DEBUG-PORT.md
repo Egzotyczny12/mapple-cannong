@@ -38,6 +38,35 @@ high speed. The recovery kernel config has `CONFIG_USB_MTU3_DUAL_ROLE=y` and
 `CONFIG_USB_MTU3_PLAT_PHONE=y`. These readings show what the Linux recovery
 driver configures; XNU still needs to choose and validate its own DMA contract.
 
+A read-only recovery recheck on 2026-12-15 reports
+`/sys/class/udc/musb-hdrc/state=configured` and
+`current_speed=high-speed`. The platform device at `11201000.mtu3_0` still
+binds to `mtu3_phone`; filtered kernel messages show the role switching to
+device mode, pull-up on D+, then reset/disconnect events. `musb-hdrc` is the
+recovery UDC's software name, not evidence that the handset uses the MUSB
+controller. This confirms USB 2.0 gadget operation in recovery Linux only; it
+does not establish the LK-to-XNU state or prove that XNU may take ownership.
+
+## Read-only XNU controller snapshot
+
+The gated XNU probe now returns a `Mtu3Snapshot` alongside its status code.
+Its valid mask identifies which values were read before a power/clock check
+stopped the sample. It records the two INFRACFG gate words, USBPLL power bits,
+IPPC power/reset status, USB2 port state, OTG VBUS-valid state, and MAC device
+speed. The MT6853 register definitions identify OTG status bit 9 as VBUS valid
+and the U2 port's host, power-down, and disable fields ([pinned Linux header](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/usb/mtu3/mtu3_hw_regs.h#L435-L480)).
+Valid-mask bits 0 through 8 correspond, in order, to those two INFRACFG words,
+USBPLL power, IPPC status, IPPC USB2 status, IPPC power, IPPC USB2 port, IPPC
+OTG status, and MAC device speed.
+
+When explicitly enabled with `mp_usblink=1` and the loader ownership property,
+the startup diagnostic prints the status, valid mask, and raw values. It maps
+only the reviewed register pages and performs reads; it does not reset or
+start MTU3, switch USB role, configure endpoints, or send a packet. The gate
+property has no producer yet, so the snapshot remains unavailable until a
+future loader can prove the power/clock/PHY handoff. This diagnostic can narrow
+first-boot failures but is not a working USB log transport.
+
 ## XNU DMA allocation route
 
 The staged XNU tree provides a later-startup allocation route through
