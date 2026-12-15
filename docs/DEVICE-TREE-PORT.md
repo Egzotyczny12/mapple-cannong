@@ -25,6 +25,8 @@ recovery observations documented in [REFS.md](../REFS.md):
 | `/arm-io/fts_ts` | no register mapping | APIRQ/EINT line 14, falling edge |
 | `/mapple-fbcon` | `0x7be80000`, one 16 KiB-rounded frame | inherited LK video tag; no interrupt |
 | `/mapple-ufs` | `0x11270000`, `0x2300` bytes | none added |
+| `/arm-io/pwrap` | `0x10026000` and `0x10028000`, 0x1000 bytes each | GIC SPI 220 → absolute INTID 252, level high |
+| `/arm-io/pwrap/pmic` | no register mapping | APIRQ/EINT line 118, level high |
 
 Register addresses are encoded relative to `/arm-io` using the pinned Mapple
 ADT convention. The touch node references the APIRQ phandle and carries the
@@ -56,6 +58,14 @@ existing `cannong-ufs-state-owned` property and never adds it. The probe also
 requires `mp_ufsprobe=1`; with either gate closed it returns before MMIO
 mapping. This ADT entry does not initialize UFS, submit a command, allocate
 DMA, or read storage.
+
+The pwrap node carries the two MT6853 PMIF windows and its GIC SPI 220
+specifier. Its PMIC child references the APIRQ controller at EINT 118, which
+is the Linux-described power-key interrupt route. The editor rejects existing
+`cannong-pmif-owned` and `cannong-powerkey-owned` properties and never adds
+them. The PMIF and power-key services remain disabled until their boot
+arguments and grants are supplied by a loader that has established exclusive
+ownership; this ADT metadata does not access the PMIC or enable its interrupts.
 
 Keep any base ADT and generated output outside version control; do not include
 personal identifiers or vendor blobs. A real loader still needs a captured LK

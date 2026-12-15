@@ -27,7 +27,12 @@ const FB_STRIDE: u32 = 4352;
 const FB_FRAME_SIZE: u64 = ((FB_STRIDE as u64 * FB_HEIGHT as u64 + 0x3fff) & !0x3fff);
 const UFS_PHYS: u64 = 0x1127_0000;
 const UFS_MAP_SIZE: u64 = 0x2300;
+const PMIF_PHYS: u64 = 0x1002_6000;
+const PMIF_SIZE: u64 = 0x1000;
+const PMIF_SPI_MST_PHYS: u64 = 0x1002_8000;
+const PMIF_SPI_MST_SIZE: u64 = 0x1000;
 const GIC_EINT_SPI: u32 = 212;
+const GIC_PMIC_WRAPPER_SPI: u32 = 220;
 const GIC_KEYPAD_SPI: u32 = 74;
 const GIC_SPI4_SPI: u32 = 163;
 const IRQ_LEVEL_HIGH: u32 = 4;
@@ -226,6 +231,8 @@ fn add_peripherals(data: &[u8]) -> Result<Vec<u8>, String> {
         (apirq_path, "cannong-eint-owned"),
         ("mapple-fbcon", "cannong-scanout-owned"),
         ("mapple-ufs", "cannong-ufs-state-owned"),
+        ("arm-io/pwrap", "cannong-pmif-owned"),
+        ("arm-io/pwrap/pmic", "cannong-powerkey-owned"),
     ] {
         if root.find(path).is_some_and(|node| node.get(key).is_some()) {
             return Err(format!(
@@ -339,6 +346,47 @@ fn add_peripherals(data: &[u8]) -> Result<Vec<u8>, String> {
         "interrupts",
         &cells32(&[14, IRQ_EDGE_FALLING]),
         "/arm-io/fts_ts",
+    )?;
+
+    let pwrap = arm_io.add("pwrap");
+    ensure_compatible(pwrap, &["mediatek,mt6853-pwrap"], "/arm-io/pwrap")?;
+    set_exact(
+        pwrap,
+        "reg",
+        &cells64(&[
+            PMIF_PHYS - SOC_BASE,
+            PMIF_SIZE,
+            PMIF_SPI_MST_PHYS - SOC_BASE,
+            PMIF_SPI_MST_SIZE,
+        ]),
+        "/arm-io/pwrap",
+    )?;
+    set_exact(
+        pwrap,
+        "interrupt-parent",
+        &gic_handle.to_le_bytes(),
+        "/arm-io/pwrap",
+    )?;
+    set_exact(
+        pwrap,
+        "interrupts",
+        &cells32(&[32 + GIC_PMIC_WRAPPER_SPI, IRQ_LEVEL_HIGH]),
+        "/arm-io/pwrap",
+    )?;
+
+    let pmic = pwrap.add("pmic");
+    ensure_compatible(pmic, &["mediatek,mt6359-pmic"], "/arm-io/pwrap/pmic")?;
+    set_exact(
+        pmic,
+        "interrupt-parent",
+        &apirq_handle.to_le_bytes(),
+        "/arm-io/pwrap/pmic",
+    )?;
+    set_exact(
+        pmic,
+        "interrupts",
+        &cells32(&[118, IRQ_LEVEL_HIGH]),
+        "/arm-io/pwrap/pmic",
     )?;
 
     let fbcon = root.add("mapple-fbcon");
