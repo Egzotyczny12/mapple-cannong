@@ -2,7 +2,7 @@ diff --git a/iokit/Kernel/arm/hid/CannongFTS8719.cpp b/iokit/Kernel/arm/hid/Cann
 new file mode 100644
 --- /dev/null
 +++ b/iokit/Kernel/arm/hid/CannongFTS8719.cpp
-@@ -0,0 +1,342 @@
+@@ -0,0 +1,393 @@
 +/*
 + * FTS8719-family report path for Redmi Note 9T (cannong).
 + *
@@ -21,6 +21,7 @@ new file mode 100644
 +#if defined(MT6853)
 +#include <IOKit/IOLib.h>
 +#include <IOKit/IOService.h>
++#include <IOKit/IOInterruptEventSource.h>
 +#include <IOKit/IOTimerEventSource.h>
 +#include <IOKit/IOWorkLoop.h>
 +#include <IOKit/IOMemoryDescriptor.h>
@@ -62,6 +63,7 @@ new file mode 100644
 +
 +private:
 +	static void timerFired(OSObject *owner, IOTimerEventSource *sender);
++	static void interruptFired(OSObject *owner, IOInterruptEventSource *sender, int count);
 +	void poll(void);
 +	void configurePins(void);
 +	bool readWire(uint8_t *wire);
@@ -84,6 +86,9 @@ new file mode 100644
 +
 +	IOMemoryMap       *fGPIOMap;
 +	IOWorkLoop        *fWorkLoop;
++	IOService         *fTouchNub;
++	IOInterruptEventSource *fInterrupt;
++	bool               fInterruptAdded;
 +	IOTimerEventSource *fTimer;
 +	bool               fTimerAdded;
 +	vm_offset_t        fGPIO;
@@ -117,6 +122,9 @@ new file mode 100644
 +{
 +	fGPIOMap = NULL;
 +	fWorkLoop = NULL;
++	fTouchNub = NULL;
++	fInterrupt = NULL;
++	fInterruptAdded = false;
 +	fTimer = NULL;
 +	fTimerAdded = false;
 +	fGPIO = 0;
@@ -146,23 +154,43 @@ new file mode 100644
 +	fGPIO = (vm_offset_t)fGPIOMap->getVirtualAddress();
 +
 +	fWorkLoop = IOWorkLoop::workLoop();
-+	fTimer = IOTimerEventSource::timerEventSource(this, &CannongFTS8719::timerFired);
-+	if (fWorkLoop == NULL || fTimer == NULL) {
-+		IOLog("TOUCH: no FTS work loop or polling timer\n");
++	if (fWorkLoop == NULL) {
++		IOLog("TOUCH: no FTS work loop\n");
 +		return false;
 +	}
-+	if (fWorkLoop->addEventSource(fTimer) != kIOReturnSuccess) {
-+		IOLog("TOUCH: cannot attach FTS polling timer\n");
-+		return false;
-+	}
-+	fTimerAdded = true;
 +	if (!MappleHIDTouch::start(provider)) {
 +		return false;
 +	}
 +
 +	configurePins();
++	/* The GPIO nub owns the MMIO window, while the separate fts_ts nub carries
++	 * the EINT specifier consumed by IOInterruptEventSource. */
++	OSPtr<OSDictionary> matching = IOService::nameMatching("fts_ts");
++	if (matching) {
++		fTouchNub = IOService::copyMatchingService(matching.get()).detach();
++	}
++	if (fTouchNub != NULL) {
++		fInterrupt = IOInterruptEventSource::interruptEventSource(this,
++		    &CannongFTS8719::interruptFired, fTouchNub, 0);
++	}
++	if (fInterrupt != NULL &&
++	    fWorkLoop->addEventSource(fInterrupt) == kIOReturnSuccess) {
++		fInterruptAdded = true;
++		fInterrupt->enable();
++		IOLog("TOUCH: FTS8719 EINT report path armed (1 us half-period); "
++		    "no panel reset or firmware writes\n");
++		return true;
++	}
++	OSSafeReleaseNULL(fInterrupt);
++	IOLog("TOUCH: fts_ts EINT route unavailable; falling back to 1 ms GPIO poll\n");
++	fTimer = IOTimerEventSource::timerEventSource(this, &CannongFTS8719::timerFired);
++	if (fTimer == NULL || fWorkLoop->addEventSource(fTimer) != kIOReturnSuccess) {
++		IOLog("TOUCH: cannot attach FTS polling timer\n");
++		return false;
++	}
++	fTimerAdded = true;
 +	fTimer->setTimeoutMS(REPORT_POLL_MS);
-+	IOLog("TOUCH: FTS8719 report polling armed (1 us half-period, 1 ms IRQ-line poll); "
++	IOLog("TOUCH: FTS8719 polling armed (1 us half-period); "
 +	    "no panel reset or firmware writes\n");
 +	return true;
 +}
@@ -170,6 +198,12 @@ new file mode 100644
 +void
 +CannongFTS8719::free(void)
 +{
++	if (fInterrupt != NULL) {
++		fInterrupt->disable();
++		if (fWorkLoop != NULL && fInterruptAdded) {
++			fWorkLoop->removeEventSource(fInterrupt);
++		}
++	}
 +	if (fTimer != NULL) {
 +		fTimer->cancelTimeout();
 +		if (fWorkLoop != NULL && fTimerAdded) {
@@ -177,6 +211,9 @@ new file mode 100644
 +		}
 +	}
 +	fTimerAdded = false;
++	fInterruptAdded = false;
++	OSSafeReleaseNULL(fInterrupt);
++	OSSafeReleaseNULL(fTouchNub);
 +	OSSafeReleaseNULL(fTimer);
 +	OSSafeReleaseNULL(fGPIOMap);
 +	MappleHIDTouch::free();
@@ -275,8 +312,8 @@ new file mode 100644
 +void
 +CannongFTS8719::poll(void)
 +{
-+	/* The Linux DT reports a falling-edge EINT. Until its XNU interrupt route is
-+	 * available, sample the active-low pin. A short pulse can be missed. */
++	/* The Linux DT reports a falling-edge EINT. Check the active-low line after
++	 * each EINT event; fallback polling can miss a short pulse. */
 +	if (pinGet(FTS_INT) != 0) {
 +		return;
 +	}
@@ -337,6 +374,16 @@ new file mode 100644
 +	}
 +	fDownMap = currentDownMap;
 +	fReports++;
++}
++
++void
++CannongFTS8719::interruptFired(OSObject *owner, IOInterruptEventSource *sender __unused,
++    int count __unused)
++{
++	CannongFTS8719 *self = OSDynamicCast(CannongFTS8719, owner);
++	if (self != NULL) {
++		self->poll();
++	}
 +}
 +
 +void

@@ -166,12 +166,14 @@ adaptation follows those slot semantics without copying the Linux code.
 GPIO node has a four-byte `cannong-fts-gpio-owned=1` grant. The loader must
 only provide this after verifying exclusive ownership of GPIO12/13/97/98,
 GPIO14 input, panel power and a running FTS firmware. No current loader grants
-it. The class uses a 1 ms timer to poll the active-low GPIO14 line because the
-EINT route is not yet attached to the touch service; this can miss short
-pulses. Before polling, `configurePins` explicitly selects GPIO14 function 0
+it. The class now looks up the separate `fts_ts` nub and tries to register its
+falling-edge EINT specifier with `IOInterruptEventSource`; when that nub or its
+EINT route is unavailable, it falls back to a 1 ms GPIO14 poll, which can miss
+short pulses. Before either path, `configurePins` selects GPIO14 function 0
 and input direction. It leaves GPIO15 reset untouched and does not send
 firmware or other commands. Whether the controller firmware is running at
-native handoff is unknown.
+native handoff is unknown. This interrupt path is source-only and has not been
+built or delivered on the phone.
 
 This is a guarded, unverified GPIO transport, not the MTK hardware SPI/DMA
 path. It has not been booted, changed pin muxes, clocked the touch controller,
@@ -262,13 +264,14 @@ node with a unique `AAPL,phandle`, `interrupt-controller`,
 `#interrupt-cells = <2>`, and its parent GIC SPI 212 level-high specifier.
 The FTS service's own nub must carry the EINT child specifier `<14 2>` and the
 matching `interrupt-parent`; XNU's `IOInterruptEventSource` registers against
-the nub carrying that specifier. The current FTS service is matched on the
-GPIO controller instead, so its 1 ms polling path cannot simply be replaced
-with an interrupt event source. The pinned Linux DT connects the pinctrl
-output to GIC SPI 212 and gives `apirq` the EINT `reg`; the live recovery
-`apirq` node has no parent `interrupts` property. The loader must construct
-and validate the native ADT route while preserving the GIC distributor
-resource. No EINT/GPIO interrupt has been delivered on the phone.
+the nub carrying that specifier. The FTS driver remains matched on the GPIO
+controller for MMIO and must use the separate `fts_ts` nub as its interrupt
+provider. Patch `0012` now attempts that route and retains its timer fallback.
+The pinned Linux DT connects the pinctrl output to GIC SPI 212 and gives
+`apirq` the EINT `reg`; the live recovery `apirq` node has no parent
+`interrupts` property. The loader must construct and validate the native ADT
+route while preserving the GIC distributor resource. No EINT/GPIO interrupt
+has been delivered on the phone.
 
 The 2026-12-14 `make linux-build` compiled and linked both `MappleGIC` and
 `MTKEINT` into the unstripped ARM64 kernel. SHA-256:
@@ -302,10 +305,11 @@ MT6853 ADT subset is the host-side fixture described in `BUILD.md`; it contains
 only the GIC under `arm-io`, omitting GPIO, EINT, SPI4 and the FTS nub. The
 repository has no production ADT builder or loader yet. Thus the current GPIO
 and touch IOKit personalities cannot match at boot, even though their source
-is compiled. The next touch integration step is to publish the GPIO and EINT
-nodes and give the FTS service its own interrupt-bearing nub, while retaining
-GPIO access for the bit-banged SPI transport. Add ownership grants only after
-the loader handoff contract is captured.
+is compiled. The touch driver now expects a separately published `fts_ts` nub
+with an EINT specifier while retaining its GPIO provider for the bit-banged
+SPI transport. The next integration step is to add those GPIO, EINT, SPI4 and
+FTS nodes to a production ADT builder. Add ownership grants only after the
+loader handoff contract is captured.
 
 Sources: [MT6853 GIC node and distributor range](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/arch/arm64/boot/dts/mediatek/mt6853.dts#L515-L526), [MT6853 controller nodes and interrupt route](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/arch/arm64/boot/dts/mediatek/mt6853.dts#L739-L779), [EINT line count](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/pinctrl/mediatek/pinctrl-mt6853.c#L1207-L1212), [SPI4 pin functions](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/pinctrl/mediatek/pinctrl-mtk-mt6853.h#L163-L180), and the [pinned XNU GIC/EINT sources](https://github.com/open-mapple/xnu_kernel_mediatek_common/tree/9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c/iokit/Kernel/arm).
 
