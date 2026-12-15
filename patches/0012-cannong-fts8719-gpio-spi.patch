@@ -70,7 +70,6 @@ new file mode 100644
 +	void pinSet(uint32_t pin, bool high);
 +	uint32_t pinGet(uint32_t pin);
 +	void setDirection(uint32_t pin, bool output);
-+	void liftAll(void);
 +	static bool hasGrant(IOService *provider);
 +
 +	inline uint32_t rd32(uint32_t offset)
@@ -274,17 +273,6 @@ new file mode 100644
 +}
 +
 +void
-+CannongFTS8719::liftAll(void)
-+{
-+	for (uint32_t id = 0; id < CANNONG_FTS8719_MAX_TOUCHES; id++) {
-+		if ((fDownMap & (1u << id)) != 0) {
-+			touch((int)id, false, 0, 0);
-+		}
-+	}
-+	fDownMap = 0;
-+}
-+
-+void
 +CannongFTS8719::poll(void)
 +{
 +	/* The Linux DT reports a falling-edge EINT. Until its XNU interrupt route is
@@ -308,30 +296,46 @@ new file mode 100644
 +	if (frame.event_count > CANNONG_FTS8719_MAX_TOUCHES) {
 +		return;
 +	}
++	if (frame.reported_points != 0 && frame.event_count == 0) {
++		fBadReports++;
++		return;
++	}
++	uint32_t seenMap = 0;
 +	for (uint32_t i = 0; i < frame.event_count; i++) {
 +		const struct cannong_fts8719_contact *contact = &frame.contacts[i];
 +		if (contact->id >= CANNONG_FTS8719_MAX_TOUCHES) {
-+			continue;
++			fBadReports++;
++			return;
 +		}
 +		uint32_t bit = 1u << contact->id;
-+		if (contact->phase == 1) {
-+			touch(contact->id, false, 0, 0);
-+			fDownMap &= ~bit;
-+		} else if (contact->phase == 0 || contact->phase == 2) {
-+			if (frame.reported_points == 0) {
-+				fBadReports++;
-+				continue;
-+			}
++		if ((seenMap & bit) != 0 ||
++		    (frame.reported_points == 0 && (contact->phase == 0 || contact->phase == 2))) {
++			fBadReports++;
++			return;
++		}
++		seenMap |= bit;
++	}
++	uint32_t currentDownMap = 0;
++	for (uint32_t i = 0; i < frame.event_count; i++) {
++		const struct cannong_fts8719_contact *contact = &frame.contacts[i];
++		uint32_t bit = 1u << contact->id;
++		if (contact->phase == 0 || contact->phase == 2) {
++			currentDownMap |= bit;
 +			uint32_t x = contact->x > FTS_MAX_X ? FTS_MAX_X : contact->x;
 +			uint32_t y = contact->y > FTS_MAX_Y ? FTS_MAX_Y : contact->y;
 +			int32_t logicalY = (int32_t)((y * LOGICAL_MAX_Y + FTS_MAX_Y / 2) / FTS_MAX_Y);
 +			touch(contact->id, true, (int)x, logicalY);
-+			fDownMap |= bit;
 +		}
 +	}
-+	if (frame.reported_points == 0) {
-+		liftAll();
++	/* Protocol B treats the report as the complete active-slot set: release
++	 * prior contacts absent from this frame, including missed explicit UPs. */
++	uint32_t releasedMap = fDownMap & ~currentDownMap;
++	for (uint32_t id = 0; id < CANNONG_FTS8719_MAX_TOUCHES; id++) {
++		if ((releasedMap & (1u << id)) != 0) {
++			touch((int)id, false, 0, 0);
++		}
 +	}
++	fDownMap = currentDownMap;
 +	fReports++;
 +}
 +

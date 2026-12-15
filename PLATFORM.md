@@ -153,7 +153,14 @@ then waits 150 μs after raising CS. The bit clock has a 1 μs half-period delay
 its actual rate also depends on MMIO latency. Mode 0 is assumed from Linux's
 default SPI mode and still needs device verification. The driver scales the panel's
 1080 × 2340 coordinate grid to Mapple's 1080 × 2400 input range and dispatches
-down, move and up events. It does not log report bytes or coordinates.
+down, move and up events. It reconciles the active contact IDs on every valid
+report and releases any previously down ID that is missing, following the
+board's configured multitouch Protocol B slot semantics. It does not log report
+bytes or coordinates.
+The pinned [FTS configuration](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/input/touchscreen/fts8719/focaltech_config.h#L140-L144)
+selects Protocol B; its [Linux reporter](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/input/touchscreen/fts8719/focaltech_core.c#L470-L549)
+also releases previously active IDs missing from the current frame. The XNU
+adaptation follows those slot semantics without copying the Linux code.
 
 `CannongFTS8719::start` returns before mapping GPIO unless `mp_fts=1` and the
 GPIO node has a four-byte `cannong-fts-gpio-owned=1` grant. The loader must
