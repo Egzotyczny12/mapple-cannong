@@ -6,6 +6,16 @@ replayed only after serial initialization. Its serial path has not been
 verified on cannong, so the trace alone is not enough to diagnose an early
 hang or panic.
 
+## Current milestone
+
+A Linux-built ARM64 development-kernel executable is recorded in
+[`BUILD.md`](../BUILD.md), from the QMU-ring source revision
+`425abfb9b69b8c18cf2a0365a1c8af8b386d09f9`. The current source is newer: the
+Mali identity probe now maps its registers read-only, and that change has not
+been rebuilt. The artifact is a kernel executable only; there is no cannong
+loader, validated live LK handoff/map, configured MTU3 console gadget, iOS
+root, or bootable phone image. No XNU phone boot has been attempted.
+
 ## Existing host command
 
 `cannongctl` is the single host entry point. In native mode it delegates boot
