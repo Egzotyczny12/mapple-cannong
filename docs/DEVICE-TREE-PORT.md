@@ -22,6 +22,7 @@ recovery observations documented in [REFS.md](../REFS.md):
 | `/arm-io/apirq` | `0x1000b000`, 0x1000 bytes | GIC SPI 212 → absolute INTID 244, level high |
 | `/arm-io/spi4` | `0x11018000`, 0x100 bytes | GIC SPI 163 → absolute INTID 195, level high |
 | `/arm-io/fts_ts` | no register mapping | APIRQ/EINT line 14, falling edge |
+| `/mapple-fbcon` | `0x7be80000`, one 16 KiB-rounded frame | inherited LK video tag; no interrupt |
 
 Register addresses are encoded relative to `/arm-io` using the pinned Mapple
 ADT convention. The touch node references the APIRQ phandle and carries the
@@ -29,13 +30,21 @@ ADT convention. The touch node references the APIRQ phandle and carries the
 for its interrupt event source while it remains matched to the GPIO node for
 its MMIO mapping.
 
-The command rejects existing `cannong-fts-gpio-owned` and
-`cannong-eint-owned` properties and never adds either grant. It does not choose
-memory ranges, set boot arguments, configure GPIO pinmux, verify firmware or
-clock state, build XNU, or produce a boot image. Static Linux/recovery data is
-not proof that LK handed these peripherals to XNU. The checked-in synthetic
-ADT fixture lacks production board details, and the command has not been run
-on a production ADT or on the phone.
+The framebuffer values are a candidate derived from the recovery's inherited
+LK video tag and `fb0` stride. The node records the first visible frame range,
+not the full multi-buffer allocation. The command rejects an existing
+`cannong-scanout-owned` property and never adds it. XNU's MT6853 console still
+requires that grant plus agreement with the boot-video base, geometry, stride,
+rotation and offset before mapping scanout. Recovery evidence does not prove
+those conditions at a future XNU handoff.
+
+The command also rejects existing `cannong-fts-gpio-owned` and
+`cannong-eint-owned` properties and never adds those grants. It does not choose
+kernel memory ranges, set boot arguments, configure GPIO pinmux, verify
+firmware or clock state, build XNU, or produce a boot image. Static
+Linux/recovery data is not proof that LK handed these peripherals to XNU. The
+checked-in synthetic ADT fixture lacks production board details, and the
+command has not been run on a production ADT or on the phone.
 
 Keep any base ADT and generated output outside version control; do not include
 personal identifiers or vendor blobs. A real loader still needs a captured LK
