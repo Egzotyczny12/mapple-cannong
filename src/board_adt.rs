@@ -1,4 +1,4 @@
-//! Add the static MT6853 nodes needed by the gated GPIO, EINT and FTS XNU drivers.
+//! Add the static MT6853 nodes needed by gated cannong XNU hardware probes.
 //!
 //! This edits an Apple device tree only. It does not choose RAM ranges, add
 //! ownership grants, set boot arguments, build a kernel or create a boot image.
@@ -29,6 +29,20 @@ const UFS_PHYS: u64 = 0x1127_0000;
 const UFS_MAP_SIZE: u64 = 0x2300;
 const GPU_PHYS: u64 = 0x1300_0000;
 const GPU_MAP_SIZE: u64 = 0x4000;
+const GPU_STATE_REGS: [u64; 12] = [
+    0x1000_0000,
+    0x1000,
+    0x1000_c000,
+    0x0e00,
+    0x1000_6000,
+    0x1000,
+    0x1020_e000,
+    0x1000,
+    0x1021_5000,
+    0x1000,
+    0x13fb_f000,
+    0x1000,
+];
 const PMIF_PHYS: u64 = 0x1002_6000;
 const PMIF_SIZE: u64 = 0x1000;
 const PMIF_SPI_MST_PHYS: u64 = 0x1002_8000;
@@ -234,6 +248,7 @@ fn add_peripherals(data: &[u8]) -> Result<Vec<u8>, String> {
         (apirq_path, "cannong-eint-owned"),
         ("mapple-fbcon", "cannong-scanout-owned"),
         ("mapple-ufs", "cannong-ufs-state-owned"),
+        ("mapple-gpu-state", "cannong-gpu-state-owned"),
         ("arm-io/gpu", "cannong-gpu-info-owned"),
         ("arm-io/pwrap", "cannong-pmif-owned"),
         ("arm-io/pwrap/pmic", "cannong-powerkey-owned"),
@@ -448,6 +463,19 @@ fn add_peripherals(data: &[u8]) -> Result<Vec<u8>, String> {
         "/mapple-ufs",
     )?;
 
+    let gpu_state = root.add("mapple-gpu-state");
+    ensure_compatible(
+        gpu_state,
+        &["mediatek,cannong-gpu-state"],
+        "/mapple-gpu-state",
+    )?;
+    set_exact(
+        gpu_state,
+        "reg",
+        &cells64(&GPU_STATE_REGS),
+        "/mapple-gpu-state",
+    )?;
+
     Ok(root.flatten())
 }
 
@@ -460,7 +488,7 @@ pub fn run(input: &Path, output: &Path) -> ExitCode {
     })();
     match result {
         Ok(()) => {
-            eprintln!("wrote augmented ADT; it contains no cannong GPIO/EINT ownership grants and is not a boot image");
+            eprintln!("wrote augmented ADT; it contains no cannong hardware ownership grants and is not a boot image");
             ExitCode::SUCCESS
         }
         Err(error) => {

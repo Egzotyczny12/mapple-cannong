@@ -1,0 +1,191 @@
+diff --git a/iokit/Kernel/arm/CannongGPUState.cpp b/iokit/Kernel/arm/CannongGPUState.cpp
+new file mode 100644
+index 0000000..41d35fa
+--- /dev/null
++++ b/iokit/Kernel/arm/CannongGPUState.cpp
+@@ -0,0 +1,157 @@
++/*
++ * Cannong read-only MT6853 GPU power and clock handoff snapshot.
++ *
++ * This records MFG power-domain, SPM, clock-source, PLL and bus-protection
++ * registers. It never writes a register, enables a clock or rail, resets the
++ * GPU, or submits work. The probe requires mp_gpu_state=1 and a separate exact
++ * cannong-gpu-state-owned=1 grant on /mapple-gpu-state. A future loader may
++ * publish that grant only after it has established safe read access to every
++ * listed MMIO range. No current loader supplies it.
++ *
++ * Register definitions are derived from the pinned MT6853 Linux clock and
++ * gpufreq sources as hardware references. No Linux driver code is copied.
++ */
++#include <pexpert/arm64/board_config.h>
++
++#if defined(MT6853)
++#include <IOKit/IOLib.h>
++#include <IOKit/IOService.h>
++#include <machine/machine_routines.h>
++#include <pexpert/device_tree.h>
++#include <pexpert/pexpert.h>
++#include <vm/vm_prot.h>
++#include <vm/vm_types.h>
++
++#define CANNONG_GPU_STATE_REG_COUNT 12
++#define CANNONG_GPU_STATE_REGION_COUNT 6
++
++#define TOPCKGEN_CFG_4          0x050
++#define APMIXED_MFGPLL_CON0     0x268
++#define APMIXED_MFGPLL_CON1     0x26c
++#define APMIXED_MFGPLL_PWR      0x274
++#define SPM_PWR_STATUS          0x16c
++#define SPM_PWR_STATUS_2ND      0x170
++#define SPM_MFG0_PWR_CON        0x308
++#define SPM_MFG1_PWR_CON        0x30c
++#define SPM_MFG2_PWR_CON        0x310
++#define SPM_MFG3_PWR_CON        0x314
++#define SPM_MFG5_PWR_CON        0x31c
++#define INFRA_PROTECTEN         0x220
++#define INFRA_PROTECTEN_STA1    0x228
++#define INFRA_PROTECTEN_1       0x250
++#define INFRA_PROTECTEN_STA1_1  0x258
++#define INFRA_PROTECTEN_2       0x710
++#define INFRA_PROTECTEN_STA1_2  0x724
++#define INFRA_PDN_MFG1_WAY_EN   0x04c
++#define MFGCFG_BG3D_STATUS      0x000
++#define MFGCFG_ASYNC_CON        0x020
++#define MFGCFG_GLOBAL_CON       0x0b0
++#define MFGCFG_QCHANNEL_CON     0x0b4
++
++static const uint64_t kExpectedReg[CANNONG_GPU_STATE_REG_COUNT] = {
++	0x10000000, 0x1000,	/* topckgen */
++	0x1000c000, 0x0e00,	/* apmixedsys */
++	0x10006000, 0x1000,	/* SPM */
++	0x1020e000, 0x1000,	/* infracfg */
++	0x10215000, 0x1000,	/* infracfg_pdn */
++	0x13fbf000, 0x1000	/* MFGCFG */
++};
++
++static uint32_t
++cannong_gpu_state_read(vm_offset_t base, uint32_t offset)
++{
++	return *(volatile uint32_t *)(base + offset);
++}
++
++class CannongGPUState : public IOService {
++	OSDeclareDefaultStructors(CannongGPUState);
++
++public:
++	virtual bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
++};
++
++OSDefineMetaClassAndStructors(CannongGPUState, IOService);
++
++bool
++CannongGPUState::start(IOService *provider)
++{
++	uint32_t enabled = 0;
++	if (!PE_parse_boot_argn("mp_gpu_state", &enabled, sizeof(enabled)) || enabled != 1) {
++		IOLog("GPU STATE: MT6853 snapshot left off (boot-argument gate closed)\n");
++		return false;
++	}
++	if (!IOService::start(provider)) {
++		return false;
++	}
++
++	DTEntry node = NULL;
++	uint64_t const *reg = NULL;
++	uint32_t const *owned = NULL;
++	unsigned int size = 0;
++	if (SecureDTLookupEntry(NULL, "/mapple-gpu-state", &node) != kSuccess ||
++	    SecureDTGetProperty(node, "reg", (void const **)&reg, &size) != kSuccess ||
++	    reg == NULL || size != sizeof(kExpectedReg)) {
++		IOLog("GPU STATE: refusing missing or unexpected MT6853 ranges\n");
++		return false;
++	}
++	for (unsigned int i = 0; i < CANNONG_GPU_STATE_REG_COUNT; i++) {
++		if (reg[i] != kExpectedReg[i]) {
++			IOLog("GPU STATE: refusing unexpected MT6853 range cell %u\n", i);
++			return false;
++		}
++	}
++	size = 0;
++	if (SecureDTGetProperty(node, "cannong-gpu-state-owned",
++	    (void const **)&owned, &size) != kSuccess || size != sizeof(*owned) ||
++	    owned == NULL || *owned != 1) {
++		IOLog("GPU STATE: MT6853 snapshot left off (read grant missing)\n");
++		return false;
++	}
++
++	vm_offset_t maps[CANNONG_GPU_STATE_REGION_COUNT] = {0};
++	for (unsigned int i = 0; i < CANNONG_GPU_STATE_REGION_COUNT; i++) {
++		maps[i] = ml_io_map_with_prot((vm_offset_t)reg[i * 2],
++		    (vm_size_t)reg[i * 2 + 1], VM_PROT_READ);
++		if (maps[i] == 0) {
++			IOLog("GPU STATE: cannot map MT6853 range %u read-only\n", i);
++			return false;
++		}
++	}
++
++	uint32_t topCfg4 = cannong_gpu_state_read(maps[0], TOPCKGEN_CFG_4);
++	uint32_t pllCon0 = cannong_gpu_state_read(maps[1], APMIXED_MFGPLL_CON0);
++	uint32_t pllCon1 = cannong_gpu_state_read(maps[1], APMIXED_MFGPLL_CON1);
++	uint32_t pllPwr = cannong_gpu_state_read(maps[1], APMIXED_MFGPLL_PWR);
++	uint32_t pwrStatus = cannong_gpu_state_read(maps[2], SPM_PWR_STATUS);
++	uint32_t pwrStatus2 = cannong_gpu_state_read(maps[2], SPM_PWR_STATUS_2ND);
++	uint32_t mfg0 = cannong_gpu_state_read(maps[2], SPM_MFG0_PWR_CON);
++	uint32_t mfg1 = cannong_gpu_state_read(maps[2], SPM_MFG1_PWR_CON);
++	uint32_t mfg2 = cannong_gpu_state_read(maps[2], SPM_MFG2_PWR_CON);
++	uint32_t mfg3 = cannong_gpu_state_read(maps[2], SPM_MFG3_PWR_CON);
++	uint32_t mfg5 = cannong_gpu_state_read(maps[2], SPM_MFG5_PWR_CON);
++	uint32_t protect0 = cannong_gpu_state_read(maps[3], INFRA_PROTECTEN);
++	uint32_t protect0Ack = cannong_gpu_state_read(maps[3], INFRA_PROTECTEN_STA1);
++	uint32_t protect1 = cannong_gpu_state_read(maps[3], INFRA_PROTECTEN_1);
++	uint32_t protect1Ack = cannong_gpu_state_read(maps[3], INFRA_PROTECTEN_STA1_1);
++	uint32_t protect2 = cannong_gpu_state_read(maps[3], INFRA_PROTECTEN_2);
++	uint32_t protect2Ack = cannong_gpu_state_read(maps[3], INFRA_PROTECTEN_STA1_2);
++	uint32_t mfg1Way = cannong_gpu_state_read(maps[4], INFRA_PDN_MFG1_WAY_EN);
++	uint32_t bg3d = cannong_gpu_state_read(maps[5], MFGCFG_BG3D_STATUS);
++	uint32_t asyncCon = cannong_gpu_state_read(maps[5], MFGCFG_ASYNC_CON);
++	uint32_t globalCon = cannong_gpu_state_read(maps[5], MFGCFG_GLOBAL_CON);
++	uint32_t qchannel = cannong_gpu_state_read(maps[5], MFGCFG_QCHANNEL_CON);
++
++	IOLog("GPU STATE: MT6853 TOP_CFG4=%08x MFGPLL=%08x/%08x PWR=%08x\n",
++	    topCfg4, pllCon0, pllCon1, pllPwr);
++	IOLog("GPU STATE: SPM=%08x/%08x MFG0=%08x MFG1=%08x MFG2=%08x MFG3=%08x MFG5=%08x\n",
++	    pwrStatus, pwrStatus2, mfg0, mfg1, mfg2, mfg3, mfg5);
++	IOLog("GPU STATE: AXI=%08x/%08x %08x/%08x %08x/%08x MFG1_WAY=%08x\n",
++	    protect0, protect0Ack, protect1, protect1Ack, protect2, protect2Ack, mfg1Way);
++	IOLog("GPU STATE: MFGCFG BG3D=%08x ASYNC=%08x GLOBAL=%08x QCHANNEL=%08x (read-only)\n",
++	    bg3d, asyncCon, globalCon, qchannel);
++
++	/* ml_io_map mappings are retained as permanent kernel I/O mappings. */
++	registerService();
++	return true;
++}
++#endif /* MT6853 */
+diff --git a/iokit/KernelConfigTables.cpp b/iokit/KernelConfigTables.cpp
+index 7241e60..9c7c5cf 100644
+--- a/iokit/KernelConfigTables.cpp
++++ b/iokit/KernelConfigTables.cpp
+@@ -66,6 +66,11 @@ const char * gIOKernelConfigTables =
+     "     'IOMatchCategory' = CannongUFSState;"
+     "   },"
+     "   {"
++    "     'IOClass'         = CannongGPUState;"
++    "     'IOProviderClass' = IOResources;"
++    "     'IOMatchCategory' = CannongGPUState;"
++    "   },"
++    "   {"
+     "     'IOClass'         = CannongMT6359PowerKey;"
+     "     'IOProviderClass' = MappleDTNub;"
+     "     'IONameMatch'     = 'mediatek,mt6359-pmic';"
+diff --git a/iokit/conf/files.arm64 b/iokit/conf/files.arm64
+index d4765b9..2379463 100644
+--- a/iokit/conf/files.arm64
++++ b/iokit/conf/files.arm64
+@@ -22,6 +22,7 @@ iokit/Kernel/arm/MT6853PMIF.cpp                                   optional iokit
+ iokit/Kernel/arm/CannongGPIOProbe.cpp                             optional iokitcpp
+ iokit/Kernel/arm/CannongUFSState.cpp                              optional iokitcpp
+ iokit/Kernel/arm/CannongMaliInfo.cpp                               optional iokitcpp
++iokit/Kernel/arm/CannongGPUState.cpp                               optional iokitcpp
+ iokit/Kernel/arm/hid/CannongFTS8719.cpp                           optional iokitcpp
+ iokit/Kernel/arm/hid/CannongMT6359PowerKey.cpp                    optional iokitcpp
+ iokit/Kernel/arm/hid/MappleHID.cpp                                optional iokitcpp

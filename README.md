@@ -26,8 +26,8 @@ ready for a phone boot yet.
 
 `cannongctl adt-add-peripherals BASE.adt OUTPUT.adt` adds the statically mapped
 MT6853 GPIO, keypad, APIRQ/EINT, SPI4, FTS and Mali node properties, the PMIC
-interrupt route, a gated framebuffer candidate, and the gated UFSHCI register
-range to a local Apple Device Tree. It uses the pinned MIT
+interrupt route, a gated framebuffer candidate, and gated UFSHCI and GPU
+power-state register ranges to a local Apple Device Tree. It uses the pinned MIT
 `xnuloader::adt::Node` parser from OneiOS. It does not create a kernel or boot
 image, set ownership grants, or establish that a future LK handoff owns these
 blocks. The utility has not been run on a live or production ADT; keep its
@@ -38,6 +38,13 @@ The staged MT6853 Mali probe in `patches/0018-mt6853-mali-info.patch` is
 default-off, reads only architected GPU identity/feature registers, and requires
 a future loader to grant exclusive ownership after proving the GPU is already
 powered and clocked. It has not been built or run.
+
+`patches/0019-mt6853-gpu-state.patch` stages a separate read-only snapshot of
+the MT6853 MFG power domains, PLL/mux, bus protection, and MFGCFG state. It
+requires `mp_gpu_state=1` plus an exact `cannong-gpu-state-owned=1` grant on
+`/mapple-gpu-state`; the ADT editor rejects and never adds that grant. The
+loader has not established those mappings or supplied the grant, so this
+probe also remains inactive and unbuilt.
 
 Preview commands without contacting a phone.
 
