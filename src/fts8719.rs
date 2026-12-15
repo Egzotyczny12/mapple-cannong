@@ -61,7 +61,9 @@ impl Fts8719Frame {
     }
 }
 
-fn crc16_kermit(bytes: &[u8]) -> u16 {
+// FocalTech calls this `crckermit`, but its 0xffff initial value makes it
+// CRC-16/MCRF4XX rather than the standard CRC-16/KERMIT parameter set.
+fn crc16_mcrf4xx(bytes: &[u8]) -> u16 {
     let mut crc = 0xffffu16;
     let mut index = 0;
     while index < bytes.len() {
@@ -182,7 +184,7 @@ pub unsafe extern "C" fn cannong_fts8719_decode_wire(
 
     let bytes = unsafe { core::slice::from_raw_parts(wire, WIRE_BYTES) };
     let expected = u16::from_le_bytes([bytes[WIRE_REPORT_BYTES], bytes[WIRE_REPORT_BYTES + 1]]);
-    if crc16_kermit(&bytes[..WIRE_REPORT_BYTES]) != expected {
+    if crc16_mcrf4xx(&bytes[..WIRE_REPORT_BYTES]) != expected {
         return ERR_CRC;
     }
 

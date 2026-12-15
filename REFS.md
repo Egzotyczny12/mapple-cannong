@@ -125,8 +125,9 @@ For FTS8719, the pinned Linux transport reads through data package `0x3f`.
 Its transfer buffers reserve a four-byte prefix, but the bus clocks the initial
 package byte, waits 30 μs with chip-select held, then clocks a 62-byte response
 plus a two-byte CRC. It leaves 150 μs between chip-select assertions. The
-driver's `crckermit` variant uses reflected polynomial `0x8408`, initial value
-`0xffff`, and no final xor. The 62 response bytes follow the buffer's initial `0x01`
+driver's `crckermit` variant uses the CRC-16/MCRF4XX parameters: reflected
+polynomial `0x8408` (normal `0x1021`), initial value `0xffff`, and no final xor.
+The 62 response bytes follow the buffer's initial `0x01`
 marker and form the remaining bytes of the 63-byte report passed to the pure
 decoder. Validate transport status and CRC before calling the decoder.
 Sources: [SPI transfer and CRC](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/input/touchscreen/fts8719/focaltech_spi.c#L43-L150), [FTS8719 report read](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/input/touchscreen/fts8719/focaltech_core.c#L619-L717), [IRQ mode](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/input/touchscreen/fts8719/focaltech_core.c#L759-L770), and [MT6853 SPI4 node](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/arch/arm64/boot/dts/mediatek/mt6853.dts#L5655-L5664).
