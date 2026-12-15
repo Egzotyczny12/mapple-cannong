@@ -15,6 +15,18 @@ log and control requests to `op10tool`; live logging delegates to iOSPlus10's
 The host tools handle their existing protocols and formats; this repository
 does not duplicate those implementations.
 
+The hosted reference is specifically for XNU running as a process under
+Android. At the pinned OneiOS revision, `xnuhost` collects the guest console,
+host diagnostics and session events into its session log; `oneios-tool phone
+log --follow` streams the live log, `phone log --file xnuhost` reads it back,
+and `oneios-tool sym kernel` symbolizes captured kernel panics. The
+`oneios-hosted` patch README documents first-start, blocked-thread and log
+persistence diagnostics, while `docs/booter.md` describes the host/guest log
+flow. Cannong's selected Open Mapple path is native XNU, so those Android-host
+kernel patches do not belong in its first image. The hosted commands remain
+available through `cannongctl --boot hosted` for a future hosted variant.
+The reviewed sources are the pinned OneiOS [tool guide](https://github.com/akshaynexus/OneiOS/blob/b948ddff02bd72a468ff755ec1b44f428212816e/tools/oneios-tool/README.md), [`oneios-hosted` patch README](https://github.com/akshaynexus/OneiOS/blob/b948ddff02bd72a468ff755ec1b44f428212816e/kernel/patches/oneios-hosted/README.md), and [booter log-flow notes](https://github.com/akshaynexus/OneiOS/blob/b948ddff02bd72a468ff755ec1b44f428212816e/docs/booter.md).
+
 Install the exact revisions listed in [REFS.md](../REFS.md). Live native
 logging also needs `IOSPLUS10_ROOT` set to an absolute path of that checkout.
 The host script configures the USB network interface at `192.168.7.1`, writes
