@@ -159,9 +159,10 @@ only provide this after verifying exclusive ownership of GPIO12/13/97/98,
 GPIO14 input, panel power and a running FTS firmware. No current loader grants
 it. The class uses a 1 ms timer to poll the active-low GPIO14 line because the
 EINT route is not yet attached to the touch service; this can miss short
-pulses. It leaves GPIO15 reset untouched and does not send firmware or other
-commands. Whether the controller firmware is running at native handoff is
-unknown.
+pulses. Before polling, `configurePins` explicitly selects GPIO14 function 0
+and input direction. It leaves GPIO15 reset untouched and does not send
+firmware or other commands. Whether the controller firmware is running at
+native handoff is unknown.
 
 This is a guarded, unverified GPIO transport, not the MTK hardware SPI/DMA
 path. It has not been booted, changed pin muxes, clocked the touch controller,

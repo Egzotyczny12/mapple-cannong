@@ -3,7 +3,7 @@ new file mode 100644
 index 0000000..1836332
 --- /dev/null
 +++ b/iokit/Kernel/arm/hid/CannongFTS8719.cpp
-@@ -0,0 +1,325 @@
+@@ -0,0 +1,327 @@
 +/*
 + * FTS8719-family report path for Redmi Note 9T (cannong).
 + *
@@ -217,6 +217,8 @@ index 0000000..1836332
 +	pinMode(FTS_CLK, 0);
 +	pinMode(FTS_MOSI, 0);
 +	pinMode(FTS_MISO, 0);
++	setDirection(FTS_INT, false);
++	pinMode(FTS_INT, 0);
 +}
 +
 +/* Mode 0, MSB first. The delay keeps the software clock below the panel's
