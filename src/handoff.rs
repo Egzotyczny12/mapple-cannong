@@ -66,8 +66,8 @@ fn array<'a>(v: &'a Value, key: &str, path: &str) -> Result<&'a [Value], String>
 }
 
 fn read_report(doc: &Value) -> Result<(), String> {
-    if field(doc, "schema", "report")? != "cannong.lk-handoff.v1" {
-        return Err("report.schema: expected cannong.lk-handoff.v1".into());
+    if field(doc, "schema", "report")? != "cannong.lk-handoff.v2" {
+        return Err("report.schema: expected cannong.lk-handoff.v2".into());
     }
 
     let device = field(doc, "device", "report")?;
@@ -223,6 +223,7 @@ fn read_report(doc: &Value) -> Result<(), String> {
         "xnu.adt",
         "xnu.boot_args",
         "xnu.stack",
+        "display.framebuffer",
     ] {
         if !objects.contains_key(name) {
             return Err(format!("objects: missing required range {name}"));
@@ -237,6 +238,7 @@ fn read_report(doc: &Value) -> Result<(), String> {
         ("xnu.adt", "xnu"),
         ("xnu.boot_args", "xnu"),
         ("xnu.stack", "xnu"),
+        ("display.framebuffer", "xnu"),
     ] {
         if objects[name].0 != role {
             return Err(format!("objects.{name}: expected role {role}"));
@@ -300,10 +302,87 @@ fn read_report(doc: &Value) -> Result<(), String> {
             return Err(format!("objects.{name}: overlaps a kernel segment"));
         }
     }
+    let framebuffer = objects["display.framebuffer"].1;
+    if segments
+        .iter()
+        .any(|(s, _)| s.start < framebuffer.end && framebuffer.start < s.end)
+    {
+        return Err("objects.display.framebuffer overlaps a kernel segment".into());
+    }
+    for name in ["xnu.adt", "xnu.boot_args", "xnu.stack"] {
+        let range = objects[name].1;
+        if range.start < framebuffer.end && framebuffer.start < range.end {
+            return Err(format!("objects.display.framebuffer overlaps objects.{name}"));
+        }
+    }
     let adt = objects["xnu.adt"].1;
     let boot_args = objects["xnu.boot_args"].1;
     if adt.start < boot_args.end && boot_args.start < adt.end {
         return Err("objects.xnu.adt and objects.xnu.boot_args overlap".into());
+    }
+
+    let display = field(doc, "display", "report")?;
+    text(field(display, "evidence", "display")?, "display.evidence")?;
+    let video = field(display, "boot_video", "display")?;
+    let video_base = number(
+        field(video, "base", "display.boot_video")?,
+        "display.boot_video.base",
+    )?;
+    let width = number(
+        field(video, "width", "display.boot_video")?,
+        "display.boot_video.width",
+    )?;
+    let height = number(
+        field(video, "height", "display.boot_video")?,
+        "display.boot_video.height",
+    )?;
+    let stride = number(
+        field(video, "stride", "display.boot_video")?,
+        "display.boot_video.stride",
+    )?;
+    let depth = number(
+        field(video, "depth", "display.boot_video")?,
+        "display.boot_video.depth",
+    )?;
+    let offset = number(
+        field(video, "offset", "display.boot_video")?,
+        "display.boot_video.offset",
+    )?;
+    let rotation = number(
+        field(video, "rotation", "display.boot_video")?,
+        "display.boot_video.rotation",
+    )?;
+    let active_base = number(
+        field(display, "active_scanout_base", "display")?,
+        "display.active_scanout_base",
+    )?;
+    if width != 1080
+        || height != 2340
+        || depth != 32
+        || stride < width * 4
+        || stride > 8192
+        || (stride & 3) != 0
+        || offset != 0
+        || rotation != 0
+    {
+        return Err("display.boot_video: unsupported geometry, stride, offset, or rotation".into());
+    }
+    let frame_bytes = stride
+        .checked_mul(height)
+        .ok_or_else(|| "display.boot_video: frame size overflow".to_string())?;
+    let rounded_frame_bytes = frame_bytes
+        .checked_add(0x3fff)
+        .ok_or_else(|| "display.boot_video: rounded frame size overflow".to_string())?
+        & !0x3fff;
+    if framebuffer.start != video_base
+        || active_base != video_base
+        || (framebuffer.start & 0x3fff) != 0
+        || framebuffer.end - framebuffer.start != rounded_frame_bytes
+    {
+        return Err(
+            "display: ADT frame, boot-video tag, and active scanout must agree on one rounded frame"
+                .into(),
+        );
     }
 
     let handoff = field(doc, "handoff", "report")?;
