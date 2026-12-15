@@ -1,7 +1,7 @@
 # Cannong USB debug transport
 
-Status: read-only survey, a gated static DMA arena check, unconnected QMU
-helpers, CDC-ECM request logic, and a gated polled EP0 PIO adapter. The kernel
+Status: read-only survey, a gated static DMA arena check, a software-only QMU
+ring manager, CDC-ECM request logic, and a gated polled EP0 PIO adapter. The kernel
 has a gated, read-only MTU3 status probe, and no startup path calls the new
 EP0 service yet. Keep `mp_usblink=0` and do not grant the loader
 `/chosen/cannong-usb-powered-owned` until peripheral ownership and the power,
@@ -122,7 +122,35 @@ The range-checked sync helper uses offsets rather than arbitrary addresses and
 delegates cache operations to XNU; callers still own queue serialization and
 buffer lifetimes. `scripts/mtu3-object.sh out/cannong_mtu3.o` successfully built
 the arm64 kernel object on 2026-12-14. The helpers are not connected to a
-gadget or queue and have not been exercised on MTU3.
+hardware endpoint or started QMU, and have not been exercised on MTU3.
+
+## Software-only QMU ring manager
+
+`Mtu3QmuRing` adds a small software ring over the validated DMA arena. It uses
+three 64-byte-spaced GPDs so each descriptor owns a cache line; one descriptor
+is held as the CPU-owned sentinel and two can be pending. Enqueue validates
+aligned, nonoverlapping arena buffers, cleans TX data or flushes RX buffers,
+formats the GPD, then publishes HWO and synchronizes its cache line. Reap takes
+a caller-sampled QMU current pointer, retires completed descriptors whose HWO
+bit is clear, and flushes completed RX buffers before returning their actual
+length. The ring state, C layout, and exported functions are in
+[`include/cannong_usb.h`](../include/cannong_usb.h).
+
+This manager does not map memory, configure endpoints, access MMIO, start,
+resume, stop, or interrupt the QMU. Callers must serialize all software access,
+keep the ring context outside the DMA arena, keep the QMU stopped at its
+sentinel while enqueue prepares a descriptor, and retain ownership of submitted
+buffers until reap returns them. A cache-sync failure after HWO publication
+poisons the software ring; recovery requires the caller to quiesce the
+controller before reinitializing it. The reviewed MTU3
+driver programs and samples QMU start/current addresses through 32-bit
+register accesses, so this manager constrains its descriptor ring below 4 GiB
+until a high-address register path is established. GPD buffer addresses remain
+validated against the controller's 36-bit limit. These limits are based on the
+pinned [`mtu3_qmu.c`](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/usb/mtu3/mtu3_qmu.c)
+and the local DMA contract; the Linux GPL-2.0 implementation remains a
+reference and was not copied. The ring manager has only been cross-compiled;
+it has not run on the phone or transferred a USB packet.
 
 Open Mapple's existing `bsd/dev/usb_link.c` is a different controller backend.
 It targets an MT6781 MUSB controller and T-PHY, selects endpoints through an

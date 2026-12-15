@@ -22,6 +22,12 @@ const DMA_CHECK_GRANULE: usize = 4 * 1024;
 const DMA_CACHE_LINE_BYTES: usize = 64; // MT6853 XNU MMU_CLINE is 6.
 const DMA_SYNC_CLEAN: u32 = 0;
 const DMA_SYNC_FLUSH: u32 = 1;
+const QMU_RING_MAGIC: u32 = 0x4d33_5152; // "M3QR"
+const QMU_RING_SLOTS: usize = 3;
+const QMU_RING_SLOT_BYTES: usize = DMA_CACHE_LINE_BYTES;
+const QMU_RING_BYTES: usize = QMU_RING_SLOTS * QMU_RING_SLOT_BYTES;
+const QMU_RING_PENDING_MAX: u8 = (QMU_RING_SLOTS - 1) as u8;
+const QMU_START_LIMIT: u64 = 1 << 32;
 // Mach-O's final __bss section is only guaranteed 4 KiB alignment by the
 // current linker, so reserve enough extra space to align the usable window.
 const DMA_ARENA_STORAGE_BYTES: usize = DMA_ARENA_BYTES + DMA_ARENA_ALIGN - DMA_CHECK_GRANULE;
@@ -282,6 +288,550 @@ pub unsafe extern "C" fn cannong_mtu3_qmu_publish_gpd(out: *mut u8) -> i32 {
     #[cfg(not(target_arch = "aarch64"))]
     core::sync::atomic::compiler_fence(Ordering::Release);
     0
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct Mtu3QmuSlot {
+    buffer_offset: u32,
+    buffer_capacity: u32,
+    transfer_length: u32,
+    active: u32,
+}
+
+/// Software-only QMU ring state. Descriptor memory lives in the verified DMA
+/// arena, with one GPD in each 64-byte cache line. Three GPDs leave one slot as
+/// the CPU-owned sentinel, matching the controller driver's one-reserved-GPD
+/// queue convention. This type never accesses MTU3 registers.
+#[repr(C)]
+pub struct Mtu3QmuRing {
+    magic: u32,
+    descriptor_offset: u32,
+    enqueue: u8,
+    dequeue: u8,
+    direction: u8,
+    pending: u8,
+    slots: [Mtu3QmuSlot; QMU_RING_SLOTS],
+}
+
+fn qmu_ring_base(ring: &Mtu3QmuRing) -> Option<(u64, usize)> {
+    if ring.magic != QMU_RING_MAGIC
+        || ring.direction > 1
+        || ring.enqueue as usize >= QMU_RING_SLOTS
+        || ring.dequeue as usize >= QMU_RING_SLOTS
+        || ring.pending > QMU_RING_PENDING_MAX
+        || (ring.dequeue as usize + ring.pending as usize) % QMU_RING_SLOTS != ring.enqueue as usize
+    {
+        return None;
+    }
+    let active_count = ring.slots.iter().filter(|slot| slot.active == 1).count();
+    if active_count != ring.pending as usize || ring.slots.iter().any(|slot| slot.active > 1) {
+        return None;
+    }
+    for step in 0..QMU_RING_SLOTS {
+        let index = (ring.dequeue as usize + step) % QMU_RING_SLOTS;
+        let slot = ring.slots.get(index)?;
+        if (slot.active == 1) != (step < ring.pending as usize) {
+            return None;
+        }
+    }
+
+    let offset = ring.descriptor_offset as usize;
+    if offset & (QMU_RING_SLOT_BYTES - 1) != 0
+        || offset.checked_add(QMU_RING_BYTES)? > DMA_ARENA_BYTES
+    {
+        return None;
+    }
+    let arena_pa = DMA_ARENA_PA.load(Ordering::Acquire);
+    if arena_pa == 0 {
+        return None;
+    }
+    let base_pa = arena_pa.checked_add(offset as u64)?;
+    let end_pa = base_pa.checked_add(QMU_RING_BYTES as u64)?;
+    // The pinned MTU3 QMU start and current-pointer registers are written/read
+    // as 32-bit values. Until high queue-address register use is established,
+    // keep the descriptor ring below 4 GiB; GPD buffer and next pointers still
+    // use their documented 36-bit fields.
+    if base_pa & (QMU_RING_SLOT_BYTES as u64 - 1) != 0 || end_pa > QMU_START_LIMIT {
+        return None;
+    }
+    Some((base_pa, offset))
+}
+
+unsafe fn qmu_ring_desc(ring: &Mtu3QmuRing, index: usize) -> Option<*mut u8> {
+    if index >= QMU_RING_SLOTS {
+        return None;
+    }
+    let (_, offset) = qmu_ring_base(ring)?;
+    let arena = unsafe { dma_arena_ptr() }?;
+    Some(unsafe { arena.add(offset + index * QMU_RING_SLOT_BYTES) })
+}
+
+fn checked_dma_sync(
+    offset: usize,
+    length: usize,
+    operation: u32,
+    clean: Option<CacheSync>,
+    flush: Option<CacheSync>,
+) -> bool {
+    cannong_mtu3_dma_sync(offset, length, operation, clean, flush) == 0
+}
+
+fn ranges_overlap(a: usize, a_len: usize, b: usize, b_len: usize) -> bool {
+    let Some(a_end) = a.checked_add(a_len) else {
+        return true;
+    };
+    let Some(b_end) = b.checked_add(b_len) else {
+        return true;
+    };
+    a < b_end && b < a_end
+}
+
+fn qmu_buffer_valid(
+    ring: &Mtu3QmuRing,
+    buffer_offset: usize,
+    buffer_capacity: usize,
+    transfer_length: usize,
+    zero_packet: u32,
+) -> bool {
+    if buffer_offset & (DMA_CACHE_LINE_BYTES - 1) != 0
+        || buffer_capacity == 0
+        || buffer_capacity & (DMA_CACHE_LINE_BYTES - 1) != 0
+        || buffer_capacity > u16::MAX as usize
+        || buffer_offset
+            .checked_add(buffer_capacity)
+            .is_none_or(|end| end > DMA_ARENA_BYTES)
+    {
+        return false;
+    }
+    let descriptor_start = ring.descriptor_offset as usize;
+    if ranges_overlap(
+        buffer_offset,
+        buffer_capacity,
+        descriptor_start,
+        QMU_RING_BYTES,
+    ) {
+        return false;
+    }
+    if ring.direction == 0 {
+        if transfer_length == 0
+            || transfer_length > buffer_capacity
+            || transfer_length > u16::MAX as usize
+            || zero_packet > 1
+        {
+            return false;
+        }
+    } else if transfer_length != 0 || zero_packet != 0 {
+        return false;
+    }
+    for slot in &ring.slots {
+        if slot.active == 1
+            && ranges_overlap(
+                buffer_offset,
+                buffer_capacity,
+                slot.buffer_offset as usize,
+                slot.buffer_capacity as usize,
+            )
+        {
+            return false;
+        }
+    }
+    true
+}
+
+/// Initialize a three-GPD software ring in the reserved DMA arena. Keep the
+/// caller-owned context outside the DMA arena. No MTU3 register is accessed.
+/// `direction` is 0 for TX and 1 for RX. A successful ring base is guaranteed
+/// to fit the 32-bit QMU start/current-pointer register path reviewed so far.
+///
+/// Returns 0 on success; -1 for a bad context pointer; -2 before DMA arena
+/// reservation; -3 for invalid alignment, range, or physical placement.
+///
+/// # Safety
+/// `ring` must point to writable storage for `Mtu3QmuRing` that is not being
+/// accessed concurrently. The caller must own the descriptor bytes until it
+/// explicitly starts the QMU.
+#[no_mangle]
+pub unsafe extern "C" fn cannong_mtu3_qmu_ring_init(
+    ring: *mut Mtu3QmuRing,
+    descriptor_offset: usize,
+    direction: u32,
+) -> i32 {
+    if ring.is_null() || ring.addr() & (core::mem::align_of::<Mtu3QmuRing>() - 1) != 0 {
+        return -1;
+    }
+    if DMA_ARENA_PA.load(Ordering::Acquire) == 0 {
+        return -2;
+    }
+    let Some(end) = descriptor_offset.checked_add(QMU_RING_BYTES) else {
+        return -3;
+    };
+    if direction > 1 || descriptor_offset & (QMU_RING_SLOT_BYTES - 1) != 0 || end > DMA_ARENA_BYTES
+    {
+        return -3;
+    }
+    let arena_pa = DMA_ARENA_PA.load(Ordering::Acquire);
+    let Some(base_pa) = arena_pa.checked_add(descriptor_offset as u64) else {
+        return -3;
+    };
+    let Some(end_pa) = base_pa.checked_add(QMU_RING_BYTES as u64) else {
+        return -3;
+    };
+    if base_pa == 0 || base_pa & (QMU_RING_SLOT_BYTES as u64 - 1) != 0 || end_pa > QMU_START_LIMIT {
+        return -3;
+    }
+    let Some(arena) = (unsafe { dma_arena_ptr() }) else {
+        return -3;
+    };
+    let context = ring.addr();
+    if ranges_overlap(
+        context,
+        core::mem::size_of::<Mtu3QmuRing>(),
+        arena.addr(),
+        DMA_ARENA_BYTES,
+    ) {
+        return -3;
+    }
+
+    unsafe {
+        ring.write(Mtu3QmuRing {
+            magic: QMU_RING_MAGIC,
+            descriptor_offset: descriptor_offset as u32,
+            enqueue: 0,
+            dequeue: 0,
+            direction: direction as u8,
+            pending: 0,
+            slots: [Mtu3QmuSlot::default(); QMU_RING_SLOTS],
+        });
+        core::ptr::write_bytes(arena.add(descriptor_offset), 0, QMU_RING_BYTES);
+    }
+    0
+}
+
+/// Return the physical base address to program into the endpoint's QMU start
+/// address register. The caller still owns endpoint setup, MMIO, and start or
+/// resume sequencing.
+///
+/// Returns 0 on success; -1 for an invalid pointer; -2 for invalid ring state.
+///
+/// # Safety
+/// `ring` must point to a readable, initialized ring and `out_pa` to aligned,
+/// writable storage that does not alias `ring` or DMA-arena storage. The ring
+/// must not be modified concurrently.
+#[no_mangle]
+pub unsafe extern "C" fn cannong_mtu3_qmu_ring_base(
+    ring: *const Mtu3QmuRing,
+    out_pa: *mut u64,
+) -> i32 {
+    if ring.is_null()
+        || out_pa.is_null()
+        || ring.addr() & (core::mem::align_of::<Mtu3QmuRing>() - 1) != 0
+        || out_pa.addr() & (core::mem::align_of::<u64>() - 1) != 0
+    {
+        return -1;
+    }
+    let ring = unsafe { &*ring };
+    let Some((base_pa, _)) = qmu_ring_base(ring) else {
+        return -2;
+    };
+    unsafe { out_pa.write(base_pa) };
+    0
+}
+
+/// Queue one non-control endpoint buffer in the software QMU ring. TX cleans
+/// its buffer; RX flushes its cache lines before device ownership. Descriptor
+/// cache lines are synchronized separately around the HWO publication. This
+/// function does not start/resume QMU or touch MMIO.
+///
+/// `transfer_length` is the TX payload size and must be zero for RX. RX uses
+/// `buffer_capacity` as the posted receive capacity. `out_slot` receives the
+/// descriptor index. After success, the caller must kick the queue and keep
+/// the descriptor and buffer unavailable until `ring_reap` returns them.
+///
+/// Returns 0 on success; -1 for invalid pointers; -2 for an invalid ring;
+/// -3 for an invalid or overlapping buffer; -4 when the ring is full or its
+/// next descriptor or sentinel is unexpectedly device-owned; -5 when cache
+/// synchronization or descriptor preparation fails.
+///
+/// # Safety
+/// The ring and output must be writable and not concurrently accessed. The
+/// supplied cache callbacks must implement XNU's PoC operations with
+/// completion barriers. `out_slot` must not alias `ring` or DMA-arena storage.
+/// The caller must serialize access and ensure the QMU is stopped at its
+/// sentinel until this function returns; no device may own the selected
+/// descriptor or buffer.
+#[no_mangle]
+pub unsafe extern "C" fn cannong_mtu3_qmu_ring_enqueue(
+    ring: *mut Mtu3QmuRing,
+    buffer_offset: usize,
+    buffer_capacity: usize,
+    transfer_length: usize,
+    zero_packet: u32,
+    clean: Option<CacheSync>,
+    flush: Option<CacheSync>,
+    out_slot: *mut u32,
+) -> i32 {
+    if ring.is_null()
+        || out_slot.is_null()
+        || ring.addr() & (core::mem::align_of::<Mtu3QmuRing>() - 1) != 0
+        || out_slot.addr() & (core::mem::align_of::<u32>() - 1) != 0
+    {
+        return -1;
+    }
+    let ring = unsafe { &mut *ring };
+    let Some((base_pa, descriptor_offset)) = qmu_ring_base(ring) else {
+        return -2;
+    };
+    if !qmu_buffer_valid(
+        ring,
+        buffer_offset,
+        buffer_capacity,
+        transfer_length,
+        zero_packet,
+    ) {
+        return -3;
+    }
+    let slot = ring.enqueue as usize;
+    let sentinel = (slot + 1) % QMU_RING_SLOTS;
+    let Some(slot_state) = ring.slots.get(slot) else {
+        return -2;
+    };
+    let Some(sentinel_state) = ring.slots.get(sentinel) else {
+        return -2;
+    };
+    if ring.pending >= QMU_RING_PENDING_MAX || slot_state.active != 0 || sentinel_state.active != 0
+    {
+        return -4;
+    }
+    let desc_offset = descriptor_offset + slot * QMU_RING_SLOT_BYTES;
+    let Some(desc) = (unsafe { qmu_ring_desc(ring, slot) }) else {
+        return -2;
+    };
+    if !checked_dma_sync(
+        desc_offset,
+        QMU_RING_SLOT_BYTES,
+        DMA_SYNC_FLUSH,
+        None,
+        flush,
+    ) {
+        return -5;
+    }
+    if unsafe { desc.read_volatile() } & QMU_GPD_HWO != 0 {
+        return -4;
+    }
+    let buffer_pa = DMA_ARENA_PA
+        .load(Ordering::Acquire)
+        .checked_add(buffer_offset as u64);
+    let Some(buffer_pa) = buffer_pa else {
+        return -3;
+    };
+    let Some(buffer_end_pa) = buffer_pa.checked_add(buffer_capacity as u64) else {
+        return -3;
+    };
+    if buffer_pa >= QMU_DMA_LIMIT || buffer_end_pa > QMU_DMA_LIMIT {
+        return -3;
+    }
+
+    let buffer_sync = if ring.direction == 0 {
+        DMA_SYNC_CLEAN
+    } else {
+        DMA_SYNC_FLUSH
+    };
+    if !checked_dma_sync(buffer_offset, buffer_capacity, buffer_sync, clean, flush) {
+        return -5;
+    }
+
+    let Some(sentinel_desc) = (unsafe { qmu_ring_desc(ring, sentinel) }) else {
+        return -2;
+    };
+    let sentinel_offset = descriptor_offset + sentinel * QMU_RING_SLOT_BYTES;
+    if !checked_dma_sync(
+        sentinel_offset,
+        QMU_RING_SLOT_BYTES,
+        DMA_SYNC_FLUSH,
+        None,
+        flush,
+    ) {
+        return -5;
+    }
+    if unsafe { sentinel_desc.read_volatile() } & QMU_GPD_HWO != 0 {
+        return -4;
+    }
+    let next_pa = base_pa + (sentinel * QMU_RING_SLOT_BYTES) as u64;
+    let gpd_length = if ring.direction == 0 {
+        transfer_length
+    } else {
+        buffer_capacity
+    };
+    if unsafe {
+        cannong_mtu3_qmu_prepare_gpd(
+            desc,
+            next_pa,
+            buffer_pa,
+            gpd_length as u32,
+            ring.direction as u32,
+            zero_packet,
+        )
+    } != 0
+    {
+        return -5;
+    }
+    if !checked_dma_sync(
+        desc_offset,
+        QMU_RING_SLOT_BYTES,
+        DMA_SYNC_CLEAN,
+        clean,
+        flush,
+    ) {
+        return -5;
+    }
+    if unsafe { cannong_mtu3_qmu_publish_gpd(desc) } != 0 {
+        // The descriptor's ownership state is uncertain; refuse reuse until
+        // the caller has stopped the QMU and explicitly reinitialized it.
+        ring.magic = 0;
+        return -5;
+    }
+    if !checked_dma_sync(
+        desc_offset,
+        QMU_RING_SLOT_BYTES,
+        DMA_SYNC_CLEAN,
+        clean,
+        flush,
+    ) {
+        // A failed post-publication cache operation can leave HWO visible to
+        // QMU. Poison the software ring rather than risk reusing that GPD.
+        ring.magic = 0;
+        return -5;
+    }
+
+    let Some(slot_state) = ring.slots.get_mut(slot) else {
+        ring.magic = 0;
+        return -2;
+    };
+    *slot_state = Mtu3QmuSlot {
+        buffer_offset: buffer_offset as u32,
+        buffer_capacity: buffer_capacity as u32,
+        transfer_length: if ring.direction == 0 {
+            transfer_length as u32
+        } else {
+            buffer_capacity as u32
+        },
+        active: 1,
+    };
+    ring.enqueue = sentinel as u8;
+    ring.pending += 1;
+    unsafe { out_slot.write(slot as u32) };
+    0
+}
+
+/// Reap at most one completed GPD using the endpoint's current-pointer value.
+/// `current_pa` is the next GPD the QMU would process, matching the pinned MTU3
+/// QMU completion path. For RX, the completed data buffer is invalidated before
+/// the caller reads it. Return 0 means no completed descriptor; 1 means a slot
+/// was returned. This routine performs no MMIO.
+///
+/// Returns -1 for invalid pointers, -2 for an invalid ring, -3 for a current
+/// pointer outside the ring, -4 for inconsistent software state, -5 for cache
+/// sync failure, or -6 if a supposedly completed descriptor still has HWO set
+/// or reports a length beyond its submitted bound.
+///
+/// # Safety
+/// The ring must be serialized with enqueue and no other CPU may access its
+/// descriptors. `out_slot` and `out_length` must be writable, mutually
+/// nonoverlapping, and must not alias `ring` or DMA-arena storage.
+#[no_mangle]
+pub unsafe extern "C" fn cannong_mtu3_qmu_ring_reap(
+    ring: *mut Mtu3QmuRing,
+    current_pa: u64,
+    flush: Option<CacheSync>,
+    out_slot: *mut u32,
+    out_length: *mut u32,
+) -> i32 {
+    if ring.is_null()
+        || out_slot.is_null()
+        || out_length.is_null()
+        || ring.addr() & (core::mem::align_of::<Mtu3QmuRing>() - 1) != 0
+        || out_slot.addr() & (core::mem::align_of::<u32>() - 1) != 0
+        || out_length.addr() & (core::mem::align_of::<u32>() - 1) != 0
+    {
+        return -1;
+    }
+    let ring = unsafe { &mut *ring };
+    let Some((base_pa, descriptor_offset)) = qmu_ring_base(ring) else {
+        return -2;
+    };
+    let Some(current_offset) = current_pa.checked_sub(base_pa) else {
+        return -3;
+    };
+    if current_offset as usize % QMU_RING_SLOT_BYTES != 0
+        || current_offset as usize >= QMU_RING_BYTES
+    {
+        return -3;
+    }
+    let current = current_offset as usize / QMU_RING_SLOT_BYTES;
+    let distance = (current + QMU_RING_SLOTS - ring.dequeue as usize) % QMU_RING_SLOTS;
+    if distance > ring.pending as usize {
+        return -4;
+    }
+    if ring.pending == 0 {
+        return if current == ring.dequeue as usize {
+            0
+        } else {
+            -4
+        };
+    }
+    let slot = ring.dequeue as usize;
+    if slot == current {
+        return 0;
+    }
+    let Some(slot_state) = ring.slots.get(slot).copied() else {
+        return -4;
+    };
+    if slot_state.active != 1 {
+        return -4;
+    }
+
+    let desc_offset = descriptor_offset + slot * QMU_RING_SLOT_BYTES;
+    if !checked_dma_sync(
+        desc_offset,
+        QMU_RING_SLOT_BYTES,
+        DMA_SYNC_FLUSH,
+        None,
+        flush,
+    ) {
+        return -5;
+    }
+    let Some(desc) = (unsafe { qmu_ring_desc(ring, slot) }) else {
+        return -2;
+    };
+    if unsafe { desc.read_volatile() } & QMU_GPD_HWO != 0 {
+        return -6;
+    }
+    let actual =
+        u16::from_le_bytes(unsafe { [desc.add(12).read_volatile(), desc.add(13).read_volatile()] })
+            as u32;
+    if actual > slot_state.transfer_length {
+        return -6;
+    }
+    if ring.direction == 1 {
+        let buffer_offset = slot_state.buffer_offset as usize;
+        let buffer_capacity = slot_state.buffer_capacity as usize;
+        if !checked_dma_sync(buffer_offset, buffer_capacity, DMA_SYNC_FLUSH, None, flush) {
+            return -5;
+        }
+    }
+
+    unsafe {
+        out_slot.write(slot as u32);
+        out_length.write(actual);
+    }
+    let Some(slot_state) = ring.slots.get_mut(slot) else {
+        return -4;
+    };
+    *slot_state = Mtu3QmuSlot::default();
+    ring.dequeue = ((slot + 1) % QMU_RING_SLOTS) as u8;
+    ring.pending -= 1;
+    1
 }
 
 /// A panic must never poll USB. -5 means no reader has sampled the hardware.

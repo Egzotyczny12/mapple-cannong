@@ -109,16 +109,47 @@ struct cannong_mtu3_ep0 {
 	uint8_t reserved;
 };
 
+/* One active DMA buffer tracked by the software-only MTU3 QMU ring. */
+struct cannong_mtu3_qmu_slot {
+	uint32_t buffer_offset;
+	uint32_t buffer_capacity;
+	uint32_t transfer_length;
+	uint32_t active;
+};
+
+/* Three descriptors with one reserved as the CPU-owned QMU sentinel. */
+struct cannong_mtu3_qmu_ring {
+	uint32_t magic;
+	uint32_t descriptor_offset;
+	uint8_t enqueue;
+	uint8_t dequeue;
+	uint8_t direction; /* 0 TX, 1 RX */
+	uint8_t pending;
+	struct cannong_mtu3_qmu_slot slots[3];
+};
+
 #if defined(__cplusplus)
 static_assert(sizeof(struct cannong_mtu3_ep0) == 144,
 	      "cannong_mtu3_ep0 Rust ABI size mismatch");
 static_assert(alignof(struct cannong_mtu3_ep0) == 2,
 	      "cannong_mtu3_ep0 Rust ABI alignment mismatch");
+static_assert(sizeof(struct cannong_mtu3_qmu_slot) == 16,
+	      "cannong_mtu3_qmu_slot Rust ABI size mismatch");
+static_assert(sizeof(struct cannong_mtu3_qmu_ring) == 60,
+	      "cannong_mtu3_qmu_ring Rust ABI size mismatch");
+static_assert(alignof(struct cannong_mtu3_qmu_ring) == 4,
+	      "cannong_mtu3_qmu_ring Rust ABI alignment mismatch");
 #else
 _Static_assert(sizeof(struct cannong_mtu3_ep0) == 144,
 	       "cannong_mtu3_ep0 Rust ABI size mismatch");
 _Static_assert(_Alignof(struct cannong_mtu3_ep0) == 2,
 	       "cannong_mtu3_ep0 Rust ABI alignment mismatch");
+_Static_assert(sizeof(struct cannong_mtu3_qmu_slot) == 16,
+	       "cannong_mtu3_qmu_slot Rust ABI size mismatch");
+_Static_assert(sizeof(struct cannong_mtu3_qmu_ring) == 60,
+	       "cannong_mtu3_qmu_ring Rust ABI size mismatch");
+_Static_assert(_Alignof(struct cannong_mtu3_qmu_ring) == 4,
+	       "cannong_mtu3_qmu_ring Rust ABI alignment mismatch");
 #endif
 
 int32_t cannong_usb_device_descriptor(const struct cannong_usb_config *config,
@@ -157,5 +188,24 @@ int32_t cannong_mtu3_ep0_service(struct cannong_mtu3_ep0 *context,
 				 volatile uint8_t *infra_page,
 				 volatile uint8_t *pll_page,
 				 volatile uint8_t *usb_page);
+
+/* Software-only QMU ring helpers. Cache callbacks implement XNU PoC sync.
+ * Keep the context outside the DMA arena. Serialize access and enqueue only
+ * while the QMU is stopped at its sentinel. Offsets/capacities are 64-byte
+ * aligned; these helpers never access MMIO. */
+typedef void (*cannong_mtu3_cache_sync_t)(size_t address, size_t length);
+int32_t cannong_mtu3_qmu_ring_init(struct cannong_mtu3_qmu_ring *ring,
+				   size_t descriptor_offset, uint32_t direction);
+int32_t cannong_mtu3_qmu_ring_base(const struct cannong_mtu3_qmu_ring *ring,
+				   uint64_t *out_pa);
+int32_t cannong_mtu3_qmu_ring_enqueue(
+	struct cannong_mtu3_qmu_ring *ring, size_t buffer_offset,
+	size_t buffer_capacity, size_t transfer_length, uint32_t zero_packet,
+	cannong_mtu3_cache_sync_t clean, cannong_mtu3_cache_sync_t flush,
+	uint32_t *out_slot);
+int32_t cannong_mtu3_qmu_ring_reap(
+	struct cannong_mtu3_qmu_ring *ring, uint64_t current_pa,
+	cannong_mtu3_cache_sync_t flush, uint32_t *out_slot,
+	uint32_t *out_length);
 
 #endif
