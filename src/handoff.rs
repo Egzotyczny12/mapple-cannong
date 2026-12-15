@@ -395,6 +395,9 @@ fn read_report(doc: &Value) -> Result<(), String> {
         field(lk, "sctlr", "handoff.lk_entry")?,
         "handoff.lk_entry.sctlr",
     )?;
+    if lk_pc & 0x3 != 0 || lk_sp & 0xf != 0 {
+        return Err("handoff.lk_entry: PC or SP is not ARM64-aligned".into());
+    }
     if !contains_address(objects["loader.image"].1, lk_pc, false)
         || !contains_address(objects["loader.stack"].1, lk_sp, true)
     {
@@ -431,15 +434,24 @@ fn read_report(doc: &Value) -> Result<(), String> {
             "handoff.xnu_entry: XNU must enter at EL1 with MMU and data cache disabled".into(),
         );
     }
+    if pc & 0x3 != 0 || sp & 0xf != 0 {
+        return Err("handoff.xnu_entry: PC or SP is not ARM64-aligned".into());
+    }
+    let boot_args_base = objects["xnu.boot_args"].1.start;
+    let fdt_base = objects["fdt"].1.start;
+    if x0 != boot_args_base {
+        return Err("handoff.xnu_entry.x0: must equal the boot-args base".into());
+    }
+    if dtb != fdt_base {
+        return Err("handoff.xnu_entry.dtb_pa: must equal the FDT base".into());
+    }
     if !segments
         .iter()
         .any(|(r, executable)| *executable && contains_address(*r, pc, false))
         || !contains_address(objects["xnu.stack"].1, sp, true)
-        || !contains_address(objects["xnu.boot_args"].1, x0, false)
-        || !contains_address(objects["fdt"].1, dtb, false)
     {
         return Err(
-            "handoff.xnu_entry: PC, SP, x0, or DTB pointer disagrees with captured ranges".into(),
+            "handoff.xnu_entry: PC or SP disagrees with captured ranges".into(),
         );
     }
 

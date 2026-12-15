@@ -25,8 +25,12 @@ The checker rejects missing fields and incomplete or conflicting ranges.
 | `objects` | Physical ranges for `loader.image`, `loader.stack`, `loader.heap`, `initrd`, `fdt`, `xnu.adt`, `xnu.boot_args`, `xnu.stack`, and `display.framebuffer`, each with `{name, role, base, size}`. Every object must fit inside a DRAM ownership range with the same role. Loader image, stack and heap must be disjoint; all XNU-side objects (`xnu.adt`, `xnu.boot_args`, `xnu.stack`, and the display framebuffer) must be disjoint from one another and from every kernel segment. |
 | `display` | `{evidence, active_scanout_base, boot_video}`. `boot_video` records the LK video tag's `{base, width, height, stride, depth, offset, rotation}`. The checker requires a 1080 × 2340, 32-bit frame, zero offset/rotation, a stride from `width * 4` through 8192, and an exact 16 KiB-rounded single-frame range. The ADT framebuffer base, LK video base, and captured active scanout base must agree. |
 | `kernel_segments` | Each loaded XNU segment as `{name, base, size, executable}`. Segment destinations must be disjoint and owned by XNU. |
-| `handoff.lk_entry` | Observed `pc`, `sp`, `x0`, `exception_level`, and `sctlr` on loader entry. PC and SP must fit the captured loader image and stack. |
-| `handoff.xnu_entry` | Observed `pc`, `sp`, `x0`, `dtb_pa`, `exception_level`, and `sctlr` at XNU entry. The checker requires EL1 with MMU and data cache disabled. PC must be in an executable segment; SP, x0, and DTB must fit the recorded stack, boot arguments, and FDT. |
+| `handoff.lk_entry` | Observed `pc`, `sp`, `x0`, `exception_level`, and `sctlr` on loader entry. PC and SP must fit the captured loader image and stack; PC must be 4-byte aligned and SP 16-byte aligned. |
+| `handoff.xnu_entry` | Observed `pc`, `sp`, `x0`, `dtb_pa`, `exception_level`, and `sctlr` at XNU entry. The checker requires EL1 with MMU and data cache disabled. PC must be in an executable segment, PC must be 4-byte aligned, SP 16-byte aligned, x0 must equal the recorded boot-args base, and dtb_pa must equal the recorded FDT base. |
+
+The XNU argument check follows the pinned Mapple loader's
+[`jump_to_kernel` entry ABI](https://github.com/open-mapple/mapple_loader/blob/c716e66bb5f742caed897a6b8751cd95e1b1fb00/mtk/loader/start.S#L58-L82).
+The cannong loader must implement and capture the same XNU entry contract.
 
 Addresses and sizes are unsigned JSON integers. Ranges use `[base, base + size)`.
 Stack pointers may equal the top of the recorded stack. The capture must come
