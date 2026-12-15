@@ -1,9 +1,8 @@
 diff --git a/iokit/Kernel/arm/hid/CannongFTS8719.cpp b/iokit/Kernel/arm/hid/CannongFTS8719.cpp
 new file mode 100644
-index 0000000..1836332
 --- /dev/null
 +++ b/iokit/Kernel/arm/hid/CannongFTS8719.cpp
-@@ -0,0 +1,327 @@
+@@ -0,0 +1,342 @@
 +/*
 + * FTS8719-family report path for Redmi Note 9T (cannong).
 + *
@@ -87,6 +86,7 @@ index 0000000..1836332
 +	IOMemoryMap       *fGPIOMap;
 +	IOWorkLoop        *fWorkLoop;
 +	IOTimerEventSource *fTimer;
++	bool               fTimerAdded;
 +	vm_offset_t        fGPIO;
 +	uint32_t           fDownMap;
 +	uint32_t           fBadReports;
@@ -116,6 +116,15 @@ index 0000000..1836332
 +bool
 +CannongFTS8719::start(IOService *provider)
 +{
++	fGPIOMap = NULL;
++	fWorkLoop = NULL;
++	fTimer = NULL;
++	fTimerAdded = false;
++	fGPIO = 0;
++	fDownMap = 0;
++	fBadReports = 0;
++	fBadLogged = 0;
++	fReports = 0;
 +	if (!hasGrant(provider)) {
 +		IOLog("TOUCH: FTS8719 left untouched (mp_fts / GPIO ownership grant closed)\n");
 +		return false;
@@ -139,11 +148,15 @@ index 0000000..1836332
 +
 +	fWorkLoop = IOWorkLoop::workLoop();
 +	fTimer = IOTimerEventSource::timerEventSource(this, &CannongFTS8719::timerFired);
-+	if (fWorkLoop == NULL || fTimer == NULL ||
-+	    fWorkLoop->addEventSource(fTimer) != kIOReturnSuccess) {
++	if (fWorkLoop == NULL || fTimer == NULL) {
 +		IOLog("TOUCH: no FTS work loop or polling timer\n");
 +		return false;
 +	}
++	if (fWorkLoop->addEventSource(fTimer) != kIOReturnSuccess) {
++		IOLog("TOUCH: cannot attach FTS polling timer\n");
++		return false;
++	}
++	fTimerAdded = true;
 +	if (!MappleHIDTouch::start(provider)) {
 +		return false;
 +	}
@@ -160,10 +173,11 @@ index 0000000..1836332
 +{
 +	if (fTimer != NULL) {
 +		fTimer->cancelTimeout();
-+		if (fWorkLoop != NULL) {
++		if (fWorkLoop != NULL && fTimerAdded) {
 +			fWorkLoop->removeEventSource(fTimer);
 +		}
 +	}
++	fTimerAdded = false;
 +	OSSafeReleaseNULL(fTimer);
 +	OSSafeReleaseNULL(fGPIOMap);
 +	MappleHIDTouch::free();
