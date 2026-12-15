@@ -204,13 +204,19 @@ EINT 118; the PMIF wrapper uses windows at `0x10026000` and `0x10028000`.
 Its PSC key interrupt fields are similar to MT6358, but MT6359 `TOPSTATUS`
 is at `0x02a` instead of the `0x028` used by the existing XNU MT6366 service.
 More importantly, the existing XNU wrapper uses the MT6781 WACS2 path, while
-MT6853 requires its PMIF `SWINF_2` transaction interface. No loader currently
-grants ownership of PMIF or EINT 118, so cannong's XNU power-key path remains
-disabled.
-The next code step is a read-only, gated MT6853 PMIF transport; only after its
-ownership, mapping, and initialized-state checks are defined should a
-MT6359P key service claim the PMIC line. Exact source links and IRQ details
-are in [`REFS.md`](REFS.md).
+MT6853 requires its PMIF `SWINF_2` transaction interface. Patch
+`0014-mt6853-pmif-read.patch` stages a read-only PMIC probe with an allow-list
+for identity and status registers, bounded FSM waits, exact mapping checks,
+and both `mp_pmif=1` and a four-byte `cannong-pmif-owned=1` grant. The loader
+must also prove exclusive ownership, active clocks, and stable access to the
+PMIF resources. The service checks the LK initialized state before issuing
+reads. Those reads still require
+PMIF command/ack MMIO writes, but the code has no PMIC-register write path.
+No loader currently grants ownership of PMIF or EINT 118; the patch is not
+built or run, and the XNU power-key path remains disabled. The next code step
+is connecting this transport to a separately gated MT6359P key service after
+EINT 118 ownership and the PMIC interrupt route are established. Exact source
+links and IRQ details are in [`REFS.md`](REFS.md).
 
 The pinned MT6853 DT routes the pin controller's EINT output to GIC SPI 212;
 MT6853 exposes 128 AP EINT lines. Cannong patch `0009-mt6853-eint.patch`

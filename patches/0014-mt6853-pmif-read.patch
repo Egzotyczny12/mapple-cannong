@@ -1,0 +1,252 @@
+diff --git a/iokit/Kernel/arm/MT6853PMIF.cpp b/iokit/Kernel/arm/MT6853PMIF.cpp
+new file mode 100644
+index 0000000..b702e6a
+--- /dev/null
++++ b/iokit/Kernel/arm/MT6853PMIF.cpp
+@@ -0,0 +1,171 @@
++/*
++ * Cannong read-only MT6853 PMIF transport for the MT6359 PMIC.
++ *
++ * It assumes that LK has already initialized the PMIF and SPI master. It
++ * never initializes clocks, resets, arbitration, or PMIC registers. A bounded
++ * read-only probe is enabled only with mp_pmif=1 and an exact four-byte
++ * cannong-pmif-owned=1 property from a loader that has established exclusive
++ * ownership, active clocks, and stable access to the PMIF resources. No
++ * current loader supplies that grant.
++ *
++ * The register map and request sequence were independently derived from the
++ * pinned GPL Linux MT6853 PMIF driver; no Linux driver code is copied here.
++ */
++#include <pexpert/arm64/board_config.h>
++
++#if defined(MT6853)
++#include <IOKit/IOLib.h>
++#include <pexpert/pexpert.h>
++
++#include "MT6853PMIF.h"
++
++#define CANNONG_PMIF_PHYS       0x10026000
++#define CANNONG_PMIF_SIZE       0x1000
++
++#define PMIF_INIT_DONE          0x000
++#define PMIF_SWINF2_ACC         0xc80
++#define PMIF_SWINF2_RDATA       0xc94
++#define PMIF_SWINF2_VLD_CLR     0xca4
++#define PMIF_SWINF2_STA         0xca8
++
++#define PMIF_SWINF2_FSM(x)      (((x) >> 1) & 7)
++#define PMIF_FSM_IDLE           0
++#define PMIF_FSM_WFVLDCLR       6
++#define PMIF_INIT_DONE_STATE    (1u << 15)
++
++#define MT6359_HWCID            0x008
++#define MT6359_TOPSTATUS        0x02a
++#define MT6359_TOP_INT_STATUS0  0x19e
++#define MT6359_PSC_INT_CON0     0x910
++#define MT6359_PSC_INT_STATUS0  0x91c
++#define MT6359_PSC_INT_RAW0     0x91e
++
++OSDefineMetaClassAndStructors(MT6853PMIF, IOService);
++
++bool
++MT6853PMIF::start(IOService *provider)
++{
++	fMap = NULL;
++	fLock = NULL;
++	fRegs = 0;
++
++	uint32_t enabled = 0;
++	OSData *owned = OSDynamicCast(OSData, provider->getProperty("cannong-pmif-owned"));
++	if (!PE_parse_boot_argn("mp_pmif", &enabled, sizeof(enabled)) || enabled != 1 ||
++	    owned == NULL || owned->getLength() != sizeof(uint32_t) ||
++	    owned->getBytesNoCopy() == NULL ||
++	    *(const uint32_t *)owned->getBytesNoCopy() != 1) {
++		IOLog("PMIF: MT6853 transport left untouched (ownership gate closed)\n");
++		return false;
++	}
++	if (!IOService::start(provider)) {
++		return false;
++	}
++
++	fMap = provider->mapDeviceMemoryWithIndex(0);
++	if (fMap == NULL) {
++		IOLog("PMIF: cannot map MT6853 PMIF registers\n");
++		return false;
++	}
++	if (fMap->getPhysicalAddress() != (IOPhysicalAddress)CANNONG_PMIF_PHYS ||
++	    fMap->getLength() < CANNONG_PMIF_SIZE || fMap->getVirtualAddress() == 0) {
++		IOLog("PMIF: refusing unexpected map pa=%llx len=%llx\n",
++		    (unsigned long long)fMap->getPhysicalAddress(),
++		    (unsigned long long)fMap->getLength());
++		return false;
++	}
++	fRegs = (vm_offset_t)fMap->getVirtualAddress();
++	fLock = IOLockAlloc();
++	if (fLock == NULL) {
++		IOLog("PMIF: cannot allocate transaction lock\n");
++		return false;
++	}
++
++	/* Require the initialized handoff state before issuing even a PMIC read. */
++	uint32_t init = rd32(PMIF_INIT_DONE);
++	uint32_t state = rd32(PMIF_SWINF2_STA);
++	if (init == 0 || !(state & PMIF_INIT_DONE_STATE)) {
++		IOLog("PMIF: LK handoff is not initialized (init=%08x state=%08x)\n", init, state);
++		return false;
++	}
++
++	uint32_t hwid = 0, top = 0, topint = 0, pscEnable = 0, pscStatus = 0, pscRaw = 0;
++	IOReturn ret = readPMIC(MT6359_HWCID, &hwid);
++	if (ret == kIOReturnSuccess) ret = readPMIC(MT6359_TOPSTATUS, &top);
++	if (ret == kIOReturnSuccess) ret = readPMIC(MT6359_TOP_INT_STATUS0, &topint);
++	if (ret == kIOReturnSuccess) ret = readPMIC(MT6359_PSC_INT_CON0, &pscEnable);
++	if (ret == kIOReturnSuccess) ret = readPMIC(MT6359_PSC_INT_STATUS0, &pscStatus);
++	if (ret == kIOReturnSuccess) ret = readPMIC(MT6359_PSC_INT_RAW0, &pscRaw);
++	if (ret != kIOReturnSuccess) {
++		IOLog("PMIF: gated status read failed (%d)\n", ret);
++		return false;
++	}
++	IOLog("PMIF: MT6359 read-only handoff hwid=%04x top=%04x topint=%04x psc=%04x/%04x/%04x\n",
++	    hwid, top, topint, pscEnable, pscStatus, pscRaw);
++	registerService();
++	return true;
++}
++
++void
++MT6853PMIF::free(void)
++{
++	if (fLock != NULL) {
++		IOLockFree(fLock);
++		fLock = NULL;
++	}
++	OSSafeReleaseNULL(fMap);
++	IOService::free();
++}
++
++bool
++MT6853PMIF::readAllowed(uint32_t address) const
++{
++	switch (address) {
++	case MT6359_HWCID:
++	case MT6359_TOPSTATUS:
++	case MT6359_TOP_INT_STATUS0:
++	case MT6359_PSC_INT_CON0:
++	case MT6359_PSC_INT_STATUS0:
++	case MT6359_PSC_INT_RAW0:
++		return true;
++	default:
++		return false;
++	}
++}
++
++bool
++MT6853PMIF::waitState(uint32_t state)
++{
++	for (uint32_t i = 0; i < 10000; i++) {
++		if (PMIF_SWINF2_FSM(rd32(PMIF_SWINF2_STA)) == state) {
++			return true;
++		}
++		IODelay(1);
++	}
++	return false;
++}
++
++IOReturn
++MT6853PMIF::readPMIC(uint32_t address, uint32_t *value)
++{
++	if (value == NULL || (address & 1) || !readAllowed(address) || fRegs == 0 || fLock == NULL) {
++		return kIOReturnBadArgument;
++	}
++	IOLockLock(fLock);
++	if (!waitState(PMIF_FSM_IDLE)) {
++		IOLockUnlock(fLock);
++		return kIOReturnTimeout;
++	}
++
++	/* This starts a PMIC read. The MMIO writes are only PMIF command/ack fields. */
++	wr32(PMIF_SWINF2_ACC, address);
++	if (!waitState(PMIF_FSM_WFVLDCLR)) {
++		IOLockUnlock(fLock);
++		return kIOReturnTimeout;
++	}
++	*value = rd32(PMIF_SWINF2_RDATA) & 0xffff;
++	wr32(PMIF_SWINF2_VLD_CLR, 1);
++	IOLockUnlock(fLock);
++	return kIOReturnSuccess;
++}
++#endif /* MT6853 */
+diff --git a/iokit/Kernel/arm/MT6853PMIF.h b/iokit/Kernel/arm/MT6853PMIF.h
+new file mode 100644
+index 0000000..711215b
+--- /dev/null
++++ b/iokit/Kernel/arm/MT6853PMIF.h
+@@ -0,0 +1,41 @@
++/*
++ * Read-only MT6853 PMIF access to the MT6359 PMIC.
++ *
++ * The transport exists only for a future explicitly gated PMIF probe. Its
++ * public read method accepts a small allow-list of PMIC status and identity
++ * registers; there is no PMIC write operation.
++ */
++#ifndef _IOKIT_ARM_MT6853_PMIF_H
++#define _IOKIT_ARM_MT6853_PMIF_H
++
++#include <IOKit/IOService.h>
++#include <IOKit/IOLocks.h>
++#include <IOKit/IOMemoryDescriptor.h>
++
++class MT6853PMIF : public IOService {
++	OSDeclareDefaultStructors(MT6853PMIF);
++
++public:
++	virtual bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
++	virtual void free(void) APPLE_KEXT_OVERRIDE;
++	IOReturn readPMIC(uint32_t address, uint32_t *value);
++
++private:
++	bool waitState(uint32_t state);
++	bool readAllowed(uint32_t address) const;
++	inline uint32_t rd32(uint32_t offset)
++	{
++		return *(volatile uint32_t *)(fRegs + offset);
++	}
++	inline void wr32(uint32_t offset, uint32_t value)
++	{
++		*(volatile uint32_t *)(fRegs + offset) = value;
++		__asm__ volatile ("dsb sy" ::: "memory");
++	}
++
++	IOMemoryMap *fMap;
++	IOLock      *fLock;
++	vm_offset_t  fRegs;
++};
++
++#endif /* _IOKIT_ARM_MT6853_PMIF_H */
+diff --git a/iokit/KernelConfigTables.cpp b/iokit/KernelConfigTables.cpp
+index ac93699..a7a2ca4 100644
+--- a/iokit/KernelConfigTables.cpp
++++ b/iokit/KernelConfigTables.cpp
+@@ -56,6 +56,11 @@ const char * gIOKernelConfigTables =
+     "     'IONameMatch'     = 'mediatek,gpio';"
+     "   },"
+     "   {"
++    "     'IOClass'         = MT6853PMIF;"
++    "     'IOProviderClass' = IOPlatformDevice;"
++    "     'IONameMatch'     = 'mediatek,mt6853-pwrap';"
++    "   },"
++    "   {"
+     "     'IOClass'         = CannongFTS8719;"
+     "     'IOProviderClass' = IOPlatformDevice;"
+     "     'IONameMatch'     = 'mediatek,gpio';"
+diff --git a/iokit/conf/files.arm64 b/iokit/conf/files.arm64
+index ebb2193..e5a215b 100644
+--- a/iokit/conf/files.arm64
++++ b/iokit/conf/files.arm64
+@@ -17,6 +17,7 @@ iokit/Kernel/arm/MappleAMFI.cpp                                   optional iokit
+ iokit/Kernel/arm/MappleGIC.cpp                                    optional iokitcpp
+ iokit/Kernel/arm/MappleSurface.cpp                                optional iokitcpp
+ iokit/Kernel/arm/MTKEINT.cpp                                      optional iokitcpp
++iokit/Kernel/arm/MT6853PMIF.cpp                                   optional iokitcpp
+ iokit/Kernel/arm/CannongGPIOProbe.cpp                             optional iokitcpp
+ iokit/Kernel/arm/hid/CannongFTS8719.cpp                           optional iokitcpp
+ iokit/Kernel/arm/hid/MappleHID.cpp                                optional iokitcpp

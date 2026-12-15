@@ -191,9 +191,12 @@ wrapper. MT6853 Linux selects a different PMIF `SWINF_2` transaction path
 [MT6359 key fields](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/include/linux/mfd/mt6359p/registers.h#L395-L407),
 [MT6853 PMIF register map](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/soc/mediatek/mtk-pmic-wrap.c#L1444-L1490),
 [PMIF transaction path](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/soc/mediatek/mtk-pmic-wrap.c#L3050-L3115)).
-Thus only the PMIC key signal mapping is established from source; there is no
-cannong XNU PMIF or PMIC-key driver yet, and no loader grant for either the
-PMIF block or EINT 118. Treat Linux as GPL-2.0 hardware reference only.
+Patch `0014-mt6853-pmif-read.patch` adds a gated XNU PMIF probe. Its PMIC read
+allow-list covers the identity, top status, top interrupt status and PSC key
+status registers; it requires a PMIF ownership grant and initialized-state
+checks, and contains no PMIC-register write path. It has not been built or
+run. There is still no MT6359P key event service or loader grant for PMIF or
+EINT 118. Treat Linux as GPL-2.0 hardware reference only.
 
 The live `ts_focal` GPIO specifiers point to pin 14 for IRQ and pin 15 for
 reset. The pinned MT6853 DT names the pin controller `mediatek,mt6853-pinctrl`,
