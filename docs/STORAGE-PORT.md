@@ -41,10 +41,12 @@ been established for cannong.
 
 The file is board-gated and cannot be treated as an MT6853 driver by changing
 only the build flag. The checked file has no per-file license header; the
-repository notice identifies Apple's XNU as APSL but does not clearly assign a
-license to this added file. Do not copy its implementation until that license
-is established. Keep cannong-specific work in the shared XNU port and preserve
-the source attribution if reuse is cleared.
+repository [README](https://github.com/open-mapple/xnu_kernel_mediatek_common/blob/9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c/README.md#L9)
+and [NOTICE](https://github.com/open-mapple/xnu_kernel_mediatek_common/blob/9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c/NOTICE#L3-L6)
+identify APSL for Apple's files and MIT for ios-sweet/ios-viva additions, but
+do not clearly assign terms to this added file. Do not copy its implementation
+until that license is established. Keep cannong-specific work in the shared
+XNU port and preserve source attribution if reuse is cleared.
 
 ## Write paths to exclude
 
