@@ -98,7 +98,8 @@ zero. The node reports `mediatek,kpd-hw-pwrkey=8` and
 `CONFIG_KPD_PWRKEY_USE_PMIC`, and the Linux driver clears matrix entry 8 and
 routes the PMIC power-key callback through the `mtk-kpd` input device
 ([defconfig](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/arch/arm64/configs/cannon_defconfig#L230-L235),
-[key map and PMIC path](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/input/keyboard/mediatek/kpd.c#L160-L175),
+[PMIC callback](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/input/keyboard/mediatek/kpd.c#L155-L165),
+[PMIC input report](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/input/keyboard/mediatek/mt6853/hal_kpd.c#L176-L194),
 [PMIC key exclusion](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/input/keyboard/mediatek/kpd.c#L398-L410)).
 Recovery also exposes a separate `uinput-goodix` device with extra key
 capabilities; those do not establish additional physical buttons.
@@ -116,7 +117,8 @@ before adaptation. Cannong's matrix map is now known, but its native power key
 needs a separate PMIC path. The Linux configuration selects MT6359P, while the
 existing XNU `MT6358Keys` service targets MT6366; do not assume that service's
 register or interrupt behavior applies to cannong. The realme 8i keymap is
-board-specific and must not be copied.
+board-specific and must not be copied ([realme ADT](https://github.com/open-mapple/xnu_device_realme_spaced/blob/24708959dce68bd823aa645d5a5d2395a887e506/adt.py#L22-L32),
+[MT6366 service](https://github.com/open-mapple/xnu_kernel_mediatek_common/blob/9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c/iokit/Kernel/arm/hid/MT6358Keys.cpp#L1-L18)).
 
 The live `ts_focal` GPIO specifiers point to pin 14 for IRQ and pin 15 for
 reset. The pinned MT6853 DT names the pin controller `mediatek,mt6853-pinctrl`,
