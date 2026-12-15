@@ -59,7 +59,9 @@ matches the MT6853 state probe's exact aperture. The command rejects an
 existing `cannong-ufs-state-owned` property and never adds it. The probe also
 requires `mp_ufsprobe=1`; with either gate closed it returns before MMIO
 mapping. This ADT entry does not initialize UFS, submit a command, allocate
-DMA, or read storage.
+DMA, or read storage. A loader may add the state-ownership grant only after
+confirming LK has stopped using the host and that the UFSHCI register window
+is powered and clocked for safe reads.
 
 The pwrap node carries the two MT6853 PMIF windows and its GIC SPI 220
 specifier. Its PMIC child references the APIRQ controller at EINT 118, which

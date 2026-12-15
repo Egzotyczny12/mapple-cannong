@@ -84,8 +84,10 @@ userdata; the external debug transport remains unproven.
 2. After those ownership conditions are captured, the gated
    `CannongUFSState` probe can take a read-only snapshot of CAP, HCS, HCE,
    UTRLBA/U, UTRLDBR and UTRLRSR. It requires `mp_ufsprobe=1` plus an exact
-   `cannong-ufs-state-owned=1` loader grant on `/mapple-ufs`. It issues no UIC
-   or SCSI command, performs no DMA and writes no register. The UFSHCI state
+   `cannong-ufs-state-owned=1` loader grant on `/mapple-ufs`. That grant must
+   attest that LK has stopped using the host and its UFSHCI register window
+   remains powered and clocked for safe MMIO reads. The probe issues no UIC or
+   SCSI command, performs no DMA and writes no register. The UFSHCI state
    fields follow the published
    [UFSHCI register layout](https://cgit.freebsd.org/src/tree/sys/dev/ufshci/ufshci_reg.h?id=1349a733cf2828e0040cabef89eeadc3ff00c40b);
    the MT6853 aperture is from the pinned board DT. This capture can show

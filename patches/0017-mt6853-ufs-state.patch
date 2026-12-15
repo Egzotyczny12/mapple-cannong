@@ -27,7 +27,7 @@ diff --git a/iokit/Kernel/arm/CannongUFSState.cpp b/iokit/Kernel/arm/CannongUFSS
 new file mode 100644
 --- /dev/null
 +++ b/iokit/Kernel/arm/CannongUFSState.cpp
-@@ -0,0 +1,97 @@
+@@ -0,0 +1,100 @@
 +/*
 + * Cannong read-only MT6853 UFSHCI handoff-state capture.
 + *
@@ -35,7 +35,10 @@ new file mode 100644
 + * later read-only driver may take over an LK-initialized host. It does not
 + * issue UIC or SCSI commands, change controller state, allocate DMA, or
 + * touch storage contents. Both the explicit boot argument and the loader's
-+ * exact four-byte ownership grant are required before MMIO is mapped.
++ * exact four-byte ownership grant are required before MMIO is mapped. The
++ * grant must attest that LK has stopped using the host and that its UFSHCI
++ * register window remains powered and clocked for safe reads; exclusive
++ * ownership alone does not make an unclocked peripheral safe to access.
 + *
 + * UFSHCI offsets follow the published host-controller register layout; the
 + * MT6853 base and aperture come from its board device tree. No Linux driver
