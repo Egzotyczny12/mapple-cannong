@@ -78,7 +78,7 @@ index 0000000..4335d7c
 +		return false;
 +	}
 +
-+	fMap = provider->mapDeviceMemoryWithIndex(0);
++	fMap = provider->mapDeviceMemoryWithIndex(0, kIOMapReadOnly);
 +	if (fMap == NULL) {
 +		IOLog("GPU INFO: cannot map MT6853 Mali registers\n");
 +		return false;
