@@ -29,6 +29,15 @@ property for that session but provides no LK memory ownership. The recovery
 kernel's memory view cannot establish LK ownership. The checker only validates
 internal consistency and does not approve or select a physical load address.
 
+A read-only bootloader probe on 2026-12-15 reached fastboot via `adb reboot
+bootloader`: `getvar product=cannong`, `unlocked=yes`, `secure=no`, and
+`version-bootloader=cannong-2b192dee0-20230509092603-20231020174432`. No image
+was sent, so device support for `fastboot boot` remains unverified. No LK
+memory-map or allocation handoff was captured. The recovery kernel's RAM view
+cannot establish which ranges LK owns or releases, and the complete loader
+handoff requirements remain documented in
+[`docs/HANDOFF-REPORT.md`](docs/HANDOFF-REPORT.md).
+
 That recovery recheck reported 3,900,836 kB total RAM, 3,564,436 kB available,
 and 448 MiB CMA total/free. `/proc/iomem` still lists 18 discontiguous System
 RAM extents; `/sys/kernel/mm/cma` and `/sys/kernel/debug/cma` are absent, and

@@ -18,6 +18,26 @@ The tracker currently associates all three G57 variants with Mesa Panfrost. Its
 per-area records distinguish Open Mapple Metal from the A22 GLES result; those
 results do not prove MC3 support on cannong.
 
+## New same-GPU Android PanVK references
+
+Current Android projects also run PanVK through the vendor `mali_kbase`
+interface on G57. `zenithblue-oss/panvk-kbase-android` lists G57/G78 in its
+Valhall v9 Job Manager profile, while `JimVulkan/mali-panvk` reports tests on
+Galaxy A15 and Tab A11 with Mali-G57 MC2 / MediaTek Helio G99 (MT6789). Both
+use Android's `/dev/mali0` kbase backend. They are useful for G57 Job Manager,
+feature, fault and memory-pressure research, but are not native XNU kernel
+drivers and do not replace the Open Mapple XNU-to-Panfrost path. Cannong's
+native port has no kbase kernel service, and the tracker records no hosted
+OneiOS mode for this project.
+
+The newer `HaziqDanish211/ZyqDriversMali` migration explicitly says its
+current build has not been compiled or tested on a physical G57 device; do
+not treat it as working-device evidence. These Android repositories are
+research references only, and no code from them is copied. The PanVK-kbase
+project labels its build/patch/test scaffolding MIT, retains Mesa's per-file
+licenses, and includes Arm kbase UAPI headers under GPL-2.0 WITH the
+Linux-syscall note; review those separately before any future reuse.
+
 ## Cannong hardware differences
 
 The pinned Xiaomi MT6853 device tree describes Mali at `0x13000000`, five
@@ -36,10 +56,12 @@ off by default. Do not set an ownership grant or boot argument from Android
 observations alone.
 
 Mesa's current [Panfrost support table](https://docs.mesa3d.org/drivers/panfrost.html)
-identifies G57 as Valhall v9 with OpenGL ES 3.1 support. G57 has no Vulkan
-support row in that table, so the first Metal target should follow Open
-Mapple's direct AIR-to-NIR/Valhall path rather than assuming a PanVK-backed
-Metal-to-Vulkan path.
+identifies G57 as Valhall v9 with OpenGL ES 3.1 support and no upstream Vulkan
+entry for that generation. The community PanVK-kbase projects add an Android
+userspace Vulkan path on `/dev/mali0`, but do not provide the native XNU kernel
+backend this port needs. The first native Metal target should follow Open
+Mapple's direct AIR-to-NIR/Valhall path; do not assume that the Android kbase
+Vulkan path can be reused by native XNU.
 
 ## Reuse and licenses
 

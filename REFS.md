@@ -200,6 +200,31 @@ provides the integrated 5G modem; no modem or RF path has been tested by XNU.
 ## Revision inventory
 
 All GitHub entries below use main unless labelled otherwise. These are references, not bundled sources.
+
+### Tracker close-port status evidence (checked 2026-12-15)
+
+The tracker has no UniXNU porting record for `cannong`. Its exact-chip realme
+Narzo 30 Pro entry has no XNU repository or per-port record: it lists boot as
+in progress, touch as working, and GPU acceleration as broken, all from one
+Reddit post. The listed GitHub repo is an Android device tree. Treat these as
+porter claims, not independent validation or reusable XNU code
+([device page](https://hackios.appaiproxy.com/device/realme-narzo-30-pro),
+[source](https://www.reddit.com/r/hackios/comments/1xlq4qr/realme_narzo_30_pro_ios_16716_port)).
+
+The nearest useful Mali-G57 MC2 records are these; every row is a public
+tracker entry, not a result observed on cannong:
+
+| Device | Tracker reports | Reuse and limits |
+| --- | --- | --- |
+| [realme 8i](https://hackios.appaiproxy.com/device/realme-8i) | Open Mapple iOS 16.7.16 release reports native Mali Metal through Panfrost drawing UI and Photos; the tracker also carries an iOS 18.7.10 WIP claim for all cores, full RAM, and dual boot. Its tracker GPU warning says heavy wallpapers may exhaust memory on the 4 GB model. Separate Reddit claims report Wi-Fi, touch/buttons, audio, battery gauge (charging control still incomplete), camera preview at 23 fps, and cellular data/calls/SMS. | Closest Open Mapple driver source and Valhall v9 generation, but the phone is MT6781 and MC2. The tracker `video-encode=works` row has no detail or source, so it is not evidence for the codec path. See the [release post](https://www.reddit.com/r/hackios/comments/1y1vycq/open_mapple_ios_18710_on_mediatek_getting_closer), [hardware follow-up](https://www.reddit.com/r/hackios/comments/1xzh8pi/almost_everything_fixed_on_a_mediatek_phone), and [camera/modem follow-up](https://www.reddit.com/r/hackios/s/Vu5DjUyGjq). |
+| [Galaxy A22 5G](https://hackios.appaiproxy.com/device/a22-5g) | HakiOS reports iOS 16.5 through mtkloader, Mali-G57 MC2 GLES at about 43–52 fps (peaks 58–59), Wi-Fi over CONNSYS, Himax HX83112F touch and buttons. Audio and charging are experimental; camera and cellular are listed broken. | Useful GLES/Panfrost and G57 job-manager reference. Its MT6833 board, controller setup, panel, and power sequencing differ from MT6853. FPS is a repository and Reddit claim, not a cannong measurement. [Pinned branch](https://github.com/nicolascuaces/hakios-xnu-kernel/tree/3d30c12355609cbf28131966371d26f7f65891d7). |
+
+The tracker's `components wifi` query returned no MediaTek/CONSYS component
+matching this handset; `components ufs` returned only UniXNU's `ShengUfs`
+for an SM8550 controller. These results do not identify a usable MT6853 Wi-Fi
+or UFS driver. Keep the populated Wi-Fi ADIE, UFS implementation details, and
+all iOS radio/storage support unknown until the hardware path is independently
+identified and evidenced.
 - Tracker same-chip record: the realme Narzo 30 Pro post reports iOS 16.7.16 with eight cores and touch, no GPU acceleration, and substantial remaining work ([source](https://www.reddit.com/r/hackios/comments/1xlq4qr/realme_narzo_30_pro_ios_16716_port)). The poster did not link an XNU repository; the comment asking for one has no reply in the captured thread. Treat this as a progress claim, not reusable code.
 - [realme-mediatek-dev/android_device_realme_RMX2117](https://github.com/realme-mediatek-dev/android_device_realme_RMX2117/tree/a716deda1ac142f33826431182ff029009d632b8) — branch `android-14.0`, commit `a716deda1ac142f33826431182ff029009d632b8`; Android device tree only.
 - [realme-mediatek-dev/android_kernel_realme_mt6853](https://github.com/realme-mediatek-dev/android_kernel_realme_mt6853/tree/005d1d308c16fc05d80407b61e241397cd4de313) — branch `android-12.0`, commit `005d1d308c16fc05d80407b61e241397cd4de313`; GPL-2.0 Linux hardware reference for the same SoC, not XNU code.
@@ -209,6 +234,9 @@ All GitHub entries below use main unless labelled otherwise. These are reference
 - [open-mapple/xnu_device_realme_spaced](https://github.com/open-mapple/xnu_device_realme_spaced/tree/24708959dce68bd823aa645d5a5d2395a887e506) — main 24708959dce68bd823aa645d5a5d2395a887e506
 - [open-mapple/mapple_gpu_mali](https://github.com/open-mapple/mapple_gpu_mali/tree/f893fed9bd8ff26daf1a3303e42b96ac29335b8b) — main f893fed9bd8ff26daf1a3303e42b96ac29335b8b
 - [nicolascuaces/hakios-xnu-kernel](https://github.com/nicolascuaces/hakios-xnu-kernel/tree/3d30c12355609cbf28131966371d26f7f65891d7) — branch a22-5g, commit 3d30c12355609cbf28131966371d26f7f65891d7; Mali-G57 MC2/Panfrost GLES reference. See [GPU port notes](docs/GPU-PORT.md) for reuse limits and license notes.
+- [zenithblue-oss/panvk-kbase-android](https://github.com/zenithblue-oss/panvk-kbase-android/tree/cf70e02b918e1864cbcd746a7fefa57b96c673ce) — main cf70e02b918e1864cbcd746a7fefa57b96c673ce; Mali-G57 Valhall-v9 Android kbase/PanVK reference. Build scaffolding MIT; Mesa retains per-file licenses; Arm kbase UAPI headers are GPL-2.0 WITH Linux-syscall-note. Not a native XNU backend.
+- [JimVulkan/mali-panvk](https://github.com/JimVulkan/mali-panvk/tree/58f2c55854bd48b18df756edb11f187af9cd2fde) — main 58f2c55854bd48b18df756edb11f187af9cd2fde; Mesa PanVK on Android kbase, including G57 MC2 tests on Helio G99 phones. Repository changes MIT; imported Mesa files retain their licenses. Not a native XNU backend.
+- [HaziqDanish211/ZyqDriversMali](https://github.com/HaziqDanish211/ZyqDriversMali/tree/f6f231b994f15addd40a5d40a35b522371d2e720) — main f6f231b994f15addd40a5d40a35b522371d2e720; experimental Android kbase PanVK migration, whose README says the migrated build has not yet been compiled or tested on a Mali-G57 device.
 - [akshaynexus/iOSPlus10](https://github.com/akshaynexus/iOSPlus10/tree/146e889430bab755329dde7104cc0fa002f44bfb) — main 146e889430bab755329dde7104cc0fa002f44bfb
 - [akshaynexus/OneiOS](https://github.com/akshaynexus/OneiOS/tree/b948ddff02bd72a468ff755ec1b44f428212816e) — main b948ddff02bd72a468ff755ec1b44f428212816e
 - Android kernel reference, xiaomi-mt6853-devs/android_kernel_xiaomi_cannon, lineage-20 61923102fe542f96a4a993b78760c975c0b7508f. Review GPL files as hardware references only. Inspect arch/arm64/configs/cannon_defconfig, drivers/input/touchscreen/fts8719, drivers/misc/mediatek/connectivity/common/common_main/platform/mt6853.c, drivers/misc/mediatek/connectivity/Makefile, drivers/gpu/drm/panel/panel_j22_*, drivers/scsi/ufs/mediatek/mt6853/ and sound/soc/mediatek/mt6853/mt6853-mt6359.c.
@@ -222,7 +250,7 @@ All GitHub entries below use main unless labelled otherwise. These are reference
 5. Check HEVC separately for white snapshots. OneiOS kernel/patches/oneios-hosted/codec and runtime/bridges/encoder depend on Android MediaCodec. Native XNU cannot assume an Android host. Record Metal failures, memory pressure and GPU faults separately.
 6. Use the MT6853 CONSYS/AXI WLAN configuration as the radio hardware reference, then identify the populated ADIE before adapting Wi-Fi or Bluetooth. Confirm the amplifier and codec path before audio work. Test battery, thermal, radio and camera independently. No iOS subsystem has been proven on this phone.
 
-Tracker CLI reviewed 2026-12-15, SHA-256 b8bbadf540c1beeea875c1c20c8d9c6f7fd8af3d1e9877e8c418069bbe785456.
+Tracker CLI reviewed 2026-12-15, SHA-256 b8cc15d64d948d71197ed8754a5a75d3d0d7e00f6b842e9cbc4dcaa97f7a3841. Compared with the prior copy, this revision switches `report-get` and `report-bundle` to `tokenSource().token`.
 
 - [open-mapple/mapple_build](https://github.com/open-mapple/mapple_build/tree/33366bc83038e7c2edb37cd669444f9345259cbd) — main 33366bc83038e7c2edb37cd669444f9345259cbd, MIT. The kernel target uses envsetup.sh and core/mka.sh.
 - [open-mapple/mapple_loader](https://github.com/open-mapple/mapple_loader/tree/c716e66bb5f742caed897a6b8751cd95e1b1fb00) — main c716e66bb5f742caed897a6b8751cd95e1b1fb00, MIT. Its MT6781 path zero-fills Mach-O segment memory before copying file data; the cannong loader must preserve this kernel BSS contract.
