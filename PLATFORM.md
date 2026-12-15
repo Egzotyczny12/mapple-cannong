@@ -35,6 +35,19 @@ RAM extents; `/sys/kernel/mm/cma` and `/sys/kernel/debug/cma` are absent, and
 the live CMA node has no `reg` entry. The active CMA base and all LK-time
 dynamic reservation assignments remain unknown.
 
+Recovery reserves `[0x4d010000,0x4d0f0000)` (0xe0000 bytes) as
+`mediatek,pstore`. Its filtered command line configures ramoops at that same
+base and size, with 0x40000-byte console and 0x10000-byte pmsg zones. The
+recovery kernel enables pstore RAM, console, and pmsg support, and exposes
+`console-ramoops` and `pmsg-ramoops-0`; no log contents were read. The pinned
+ramoops implementation divides the region among dump, console, secondary
+console, ftrace, and pmsg areas ([configuration](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/arch/arm64/configs/cannon_defconfig#L431-L434),
+[zone setup](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/fs/pstore/ram.c#L827-L858)).
+Treat the full range as owned by Linux and exclude it from XNU's memory map,
+debug logging, and panic storage until a captured bootloader handoff explicitly
+proves that it has been released. The current early XNU trace remains volatile;
+this reserved area does not provide persistent XNU logging.
+
 ## USB
 
 Read-only Android inspection resolved musb-hdrc to the platform device 11201000.mtu3_0 and its driver mtu3_phone. The 2026-12-14 recovery log reports U3 IP 0x20180724, 36-bit DMA enabled, and eight TX/RX endpoints; the active link negotiated high speed. The recovery DT gives `mediatek,mt6853-mtu3`, `dr_mode=otg`, four named clocks and `port0_phy`; it has no `iommus` or `dma-ranges` property, and sysfs exposes no IOMMU group for the platform device. This is evidence against a standard MTU3 IOMMU attachment, but does not rule out other SoC address translation. The diagnostic uses register definitions from drivers/usb/mtu3/mtu3_hw_regs.h at the Linux revision in REFS.md as a hardware reference only. The caller must establish clock and mapping ownership first. The reader ABI takes two unsigned 32-bit arguments (bank, byte offset) and returns a signed 64-bit value, negative on failure. Bank 0 is IPPC and bank 1 is the device MAC. The probe checks power, reset and VBUS before requesting the raw speed field. No callback is installed on hardware. No MMIO or USB packet was sent by this diagnostic.

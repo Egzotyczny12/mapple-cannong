@@ -54,6 +54,18 @@ recovery kernel's resource map, not the LK/fastboot entry handoff, and cannot
 establish a safe kernel placement. Dynamic reservations and the proposed
 high-memory window remain unresolved.
 
+Recovery's `/reserved-memory/mblock-18-pstore` node is `mediatek,pstore` at
+`[0x4d010000,0x4d0f0000)` (base `0x4d010000`, size `0xe0000`). The filtered
+recovery command line supplies the same base and size to ramoops, plus
+`console_size=0x40000` and `pmsg_size=0x10000`; `/sys/fs/pstore` exposes
+`console-ramoops` and `pmsg-ramoops-0`. No pstore contents were read. The
+pinned `cannon_defconfig` enables `CONFIG_PSTORE`, `CONFIG_PSTORE_CONSOLE`,
+`CONFIG_PSTORE_PMSG`, and `CONFIG_PSTORE_RAM` ([config](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/arch/arm64/configs/cannon_defconfig#L431-L434)).
+The pinned ramoops driver partitions the region for dump, console, secondary
+console, ftrace, and pmsg zones in sequence ([layout](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/fs/pstore/ram.c#L827-L858)).
+This is actively owned by the recovery/Linux logging path. Exclude the whole
+range from XNU placement and logging; it is not a reusable XNU crash buffer.
+
 The recovery block device `sda` reports vendor `SAMSUNG` and model
 `KM5V8001DM-B622` (revision `2302`), and the platform exposes `11270000.ufshci`.
 That confirms UFS rather than eMMC. Xiaomi's [product page](https://www.mi.com/global/product/redmi-note-9t/specs/)
