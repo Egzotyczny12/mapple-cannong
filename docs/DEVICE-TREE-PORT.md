@@ -1,0 +1,43 @@
+# Cannong Apple Device Tree additions
+
+`cannongctl adt-add-peripherals BASE.adt OUTPUT.adt` is a host-only editor for
+an Apple Device Tree (ADT). It parses and serializes the existing tree through
+the MIT `xnuloader::adt::Node` crate from OneiOS, pinned in `Cargo.toml`. It
+adds or fills the board properties needed for the staged GPIO, EINT, SPI4 and
+FTS IOKit services.
+
+The command requires the expected `device-tree` root, the MT6853 `/arm-io`
+translation (`SOC_BASE=0x01000000`), and an existing GIC node with a valid
+phandle. Conflicting static properties or duplicate phandles stop the edit.
+Compatible strings are merged with existing lists. The APIRQ phandle is
+allocated above the highest existing handle when that node does not already
+have one.
+
+The added resources follow the pinned MT6853 Linux device tree and the
+recovery observations documented in [REFS.md](../REFS.md):
+
+| ADT node | Register range | Interrupt route |
+| --- | --- | --- |
+| `/arm-io/gpio` | `0x10005000`, 0x1000 bytes | none added |
+| `/arm-io/apirq` | `0x1000b000`, 0x1000 bytes | GIC SPI 212 → absolute INTID 244, level high |
+| `/arm-io/spi4` | `0x11018000`, 0x100 bytes | GIC SPI 163 → absolute INTID 195, level high |
+| `/arm-io/fts_ts` | no register mapping | APIRQ/EINT line 14, falling edge |
+
+Register addresses are encoded relative to `/arm-io` using the pinned Mapple
+ADT convention. The touch node references the APIRQ phandle and carries the
+`<14 2>` interrupt specifier. This lets the FTS service look up the touch nub
+for its interrupt event source while it remains matched to the GPIO node for
+its MMIO mapping.
+
+The command rejects existing `cannong-fts-gpio-owned` and
+`cannong-eint-owned` properties and never adds either grant. It does not choose
+memory ranges, set boot arguments, configure GPIO pinmux, verify firmware or
+clock state, build XNU, or produce a boot image. Static Linux/recovery data is
+not proof that LK handed these peripherals to XNU. The checked-in synthetic
+ADT fixture lacks production board details, and the command has not been run
+on a production ADT or on the phone.
+
+Keep any base ADT and generated output outside version control; do not include
+personal identifiers or vendor blobs. A real loader still needs a captured LK
+handoff and independent resource ownership checks before it can create a
+bootable ADT or open any driver gate.

@@ -3,3 +3,8 @@ Open Mapple: the manifest.
 MIT (LICENSE). Each repository it names has its own NOTICE.
 
 Host panic CRC verification uses crc32fast (MIT OR Apache-2.0) by the crc32fast contributors, https://crates.io/crates/crc32fast.
+
+The host-side ADT augmenter imports `xnuloader::adt::Node` from
+akshaynexus/OneiOS at revision b948ddff02bd72a468ff755ec1b44f428212816e.
+Copyright (c) 2026 akshaynexus and OneiOS contributors. MIT License; see
+https://github.com/akshaynexus/OneiOS/blob/b948ddff02bd72a468ff755ec1b44f428212816e/LICENSE.

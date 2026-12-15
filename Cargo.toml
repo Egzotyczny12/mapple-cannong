@@ -10,3 +10,4 @@ crc32fast = "1.5"
 object = { version = "0.37.3", default-features = false, features = ["read_core", "macho", "std", "unaligned"] }
 serde_json = "1"
 tempfile = "3"
+xnuloader = { git = "https://github.com/akshaynexus/OneiOS", rev = "b948ddff02bd72a468ff755ec1b44f428212816e" }

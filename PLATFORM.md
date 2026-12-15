@@ -300,16 +300,17 @@ The live recovery tree exposes `mediatek,apirq` at `0x1000b000` and generic
 `mediatek,gpio`; the pinned MT6853 Linux DT represents GPIO and EINT through
 the pinctrl node, with separate GPIO/EINT phandle targets. The SoC pin table
 assigns SPI4 to GPIO12/13/97/98 function 2, but the live cannong DT and LK
-handoff do not prove those muxes are set when XNU starts. The only checked-in
-MT6853 ADT subset is the host-side fixture described in `BUILD.md`; it contains
-only the GIC under `arm-io`, omitting GPIO, EINT, SPI4 and the FTS nub. The
-repository has no production ADT builder or loader yet. Thus the current GPIO
-and touch IOKit personalities cannot match at boot, even though their source
-is compiled. The touch driver now expects a separately published `fts_ts` nub
-with an EINT specifier while retaining its GPIO provider for the bit-banged
-SPI transport. The next integration step is to add those GPIO, EINT, SPI4 and
-FTS nodes to a production ADT builder. Add ownership grants only after the
-loader handoff contract is captured.
+handoff do not prove those muxes are set when XNU starts. The checked-in MT6853
+ADT fixture still contains only the GIC under `arm-io`. A new host-only
+`cannongctl adt-add-peripherals` command can augment a supplied ADT with the
+GPIO, EINT, SPI4 and FTS nodes. It is an offline property editor, not a
+production ADT builder or loader, and it has not been run on a production ADT.
+The utility does not set GPIO/EINT ownership grants or alter boot arguments.
+Thus the current GPIO and touch IOKit personalities still cannot match at boot
+from any artifact in this repository. The touch driver expects a separately
+published `fts_ts` nub with an EINT specifier while retaining its GPIO provider
+for the bit-banged SPI transport. A production loader must establish the LK
+handoff and exclusive block ownership before supplying grants.
 
 Sources: [MT6853 GIC node and distributor range](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/arch/arm64/boot/dts/mediatek/mt6853.dts#L515-L526), [MT6853 controller nodes and interrupt route](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/arch/arm64/boot/dts/mediatek/mt6853.dts#L739-L779), [EINT line count](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/pinctrl/mediatek/pinctrl-mt6853.c#L1207-L1212), [SPI4 pin functions](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/pinctrl/mediatek/pinctrl-mtk-mt6853.h#L163-L180), and the [pinned XNU GIC/EINT sources](https://github.com/open-mapple/xnu_kernel_mediatek_common/tree/9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c/iokit/Kernel/arm).
 

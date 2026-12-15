@@ -1,4 +1,5 @@
 //! Host-only dispatcher. Upstream commands own all protocol and format handling.
+mod board_adt;
 mod handoff;
 mod kernel;
 mod memory;
@@ -44,6 +45,11 @@ enum Action {
     Memory { evidence: std::path::PathBuf },
     /// Validate a complete local LK-to-XNU handoff report without approving a boot.
     HandoffCheck { report: std::path::PathBuf },
+    /// Add the gated MT6853 peripheral nodes to an existing Apple device tree.
+    AdtAddPeripherals {
+        input: std::path::PathBuf,
+        output: std::path::PathBuf,
+    },
     /// Pass capture or decode arguments to the selected backend.
     BootLog(Forward),
     /// Follow the native USB console or read hosted logs.
@@ -192,6 +198,9 @@ fn main() -> ExitCode {
     }
     if let Action::HandoffCheck { report } = &cli.action {
         return handoff::run(report);
+    }
+    if let Action::AdtAddPeripherals { input, output } = &cli.action {
+        return board_adt::run(input, output);
     }
     let preview = cli.dry_run;
     if let Action::Panic {
