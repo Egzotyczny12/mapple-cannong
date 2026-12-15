@@ -1,0 +1,87 @@
+# Mali-G57 MC3 port notes
+
+Research checked 2026-12-15. The target is Redmi Note 9T M2007J22G,
+MT6853/Dimensity 800U, with Mali-G57 MC3 (Valhall v9, job manager). The
+tracker entry for this phone has no GPU result. The phone is not currently
+attached to ADB, so these notes use the pinned board sources and public tracker
+references rather than a new device observation.
+
+## Closest port evidence
+
+| Device | GPU and result | Reuse value |
+| --- | --- | --- |
+| [realme Narzo 30 Pro](https://hackios.appaiproxy.com/device/realme-narzo-30-pro) | Same MT6853 and Mali-G57 MC3. The tracker records GPU acceleration as broken, citing a porter report that it is not available yet. [Source post](https://www.reddit.com/r/hackios/comments/1xlq4qr/realme_narzo_30_pro_ios_16716_port). | Best warning for the exact SoC and core count; no reusable XNU GPU driver is listed. |
+| [realme 8i](https://hackios.appaiproxy.com/device/realme-8i) | Mali-G57 MC2. Open Mapple's native Metal stack is Metal → `mapple_gpu_mali` AIR/NIR or Valhall compiler → Mesa Panfrost → `libdrm-xnu` → `MappleGPU`. The tracker has no measured FPS; the maintainer reports a slow UI. Release notes warn that heavy wallpapers can run out of GPU memory. | Closest Open Mapple code and same Valhall v9 job-manager generation, but MT6781 and MC2 power/clocks differ. |
+| [Galaxy A22 5G](https://hackios.appaiproxy.com/device/a22-5g) | Mali-G57 MC2. HakiOS reports Mesa Panfrost GLES at about 43–52 FPS in normal use, with peaks near 58–59; its README says CPU work in the framebuffer path is the limit. [Pinned README](https://github.com/nicolascuaces/hakios-xnu-kernel/blob/3d30c12355609cbf28131966371d26f7f65891d7/README.md). | The `redwood_mali_a22.h` bring-up documents a second G57 v9 job-manager implementation and MT6359 PMIF sequencing, but its MT6833 Samsung clocks and four MFG domains are board-specific. |
+
+The tracker currently associates all three G57 variants with Mesa Panfrost. Its
+per-area records distinguish Open Mapple Metal from the A22 GLES result; those
+results do not prove MC3 support on cannong.
+
+## Cannong hardware differences
+
+The pinned Xiaomi MT6853 device tree describes Mali at `0x13000000`, five
+interrupts (GPU, MMU, JOB, EVENT and PWR), MFGCFG at `0x13fbf000`, MFGPLL and
+MFG reference clocks, and power domains MFG0/1/2/3/5. It names VPROC1 and
+VSRAM_MD as GPU supplies. The local Android kernel checkout is partial and
+does not contain `drivers/gpu` or `drivers/misc/mediatek`; its device tree is
+the available board-specific source here. [Pinned MT6853 DTS](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/arch/arm64/boot/dts/mediatek/mt6853.dts#L3091-L3135).
+
+Open Mapple's `MappleGPU.cpp` is wrapped in `#if defined(MT6781)` and documents
+the MT6781 PMIC, PLL and four-domain sequence. It is a useful reference for
+the Mali job-manager and XNU user-client design, but it cannot be enabled on
+MT6853 by changing the match string. Cannong needs its own validated clock,
+PMIC, power-domain, interrupt and coherency setup. Keep the existing GPU path
+off by default. Do not set an ownership grant or boot argument from Android
+observations alone.
+
+Mesa's current [Panfrost support table](https://docs.mesa3d.org/drivers/panfrost.html)
+identifies G57 as Valhall v9 with OpenGL ES 3.1 support. G57 has no Vulkan
+support row in that table, so the first Metal target should follow Open
+Mapple's direct AIR-to-NIR/Valhall path rather than assuming a PanVK-backed
+Metal-to-Vulkan path.
+
+## Reuse and licenses
+
+- `open-mapple/mapple_gpu_mali`, main at
+  [`f893fed9bd8ff26daf1a3303e42b96ac29335b8b`](https://github.com/open-mapple/mapple_gpu_mali/tree/f893fed9bd8ff26daf1a3303e42b96ac29335b8b):
+  GPL-3.0-or-later with an additional GPL section 7(b) attribution and NOTICE
+  requirements for `viva-gpu`. Its shared GPU UAPI header is MIT, but the
+  front-end/compiler sources are not available to mix into APSL code without
+  a license review. Preserve the attribution if this project later distributes
+  covered code.
+- `open-mapple/xnu_kernel_mediatek_common`, main at
+  [`9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c`](https://github.com/open-mapple/xnu_kernel_mediatek_common/tree/9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c):
+  its XNU-side `MappleGPU` driver and UAPI are the starting design. Preserve
+  the repository's APSL and MIT notices; keep MT6781-specific power code out
+  of the cannong port until each piece is re-derived.
+- `nicolascuaces/hakios-xnu-kernel`, branch `a22-5g` at
+  [`3d30c12355609cbf28131966371d26f7f65891d7`](https://github.com/nicolascuaces/hakios-xnu-kernel/tree/3d30c12355609cbf28131966371d26f7f65891d7):
+  its README declares the XNU patch APSL and other files MIT, subject to their
+  headers. `redwood_mali_a22.h` is a hardware reference only; do not copy its
+  MT6833 register or voltage sequence.
+- Mesa Panfrost and the Linux Panfrost kernel driver are hardware/software
+  references. Review and retain their individual licenses before any reuse;
+  no Linux driver code is copied into this APSL kernel.
+
+## Bring-up sequence
+
+1. Keep CPU rendering and the inherited framebuffer as the first display path.
+   No GPU MMIO, clock, rail or reset writes are allowed while memory and device
+   ownership at LK handoff remain unknown.
+2. After a verified loader handoff and display, add a read-only GPU ID/features
+   capture with a loader grant that proves the GPU is powered and mapped. Record
+   the measured GPU ID, feature registers, interrupt route and cache behavior.
+3. Implement a cannong-specific power/clock layer from MT6853 board sources;
+   validate each rail, MFG0/1/2/3/5 domain, PLL transition and IRQ before
+   enabling job submission. Keep the default boot path GPU-off.
+4. Adapt the XNU job-manager service and Panfrost UAPI for the MC3, then bring
+   up Panfrost Valhall v9 GLES. Exercise fault recovery and memory limits before
+   connecting the native Metal frontend.
+5. Add the Metal AIR/NIR/Valhall path only after GLES jobs, cache maintenance,
+   IOSurface sharing, interrupt completion and scanout are verified. Test heavy
+   wallpapers separately; keep CPU snapshots/widgets until the GPU covers their
+   required formats and materials.
+
+No GPU result is established on the Redmi Note 9T. A build or host-only shader
+compile does not change that status.
