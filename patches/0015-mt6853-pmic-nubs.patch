@@ -1,0 +1,137 @@
+diff --git a/iokit/Kernel/arm/MT6853PMIF.cpp b/iokit/Kernel/arm/MT6853PMIF.cpp
+index b702e6a..6fb59c4 100644
+--- a/iokit/Kernel/arm/MT6853PMIF.cpp
++++ b/iokit/Kernel/arm/MT6853PMIF.cpp
+@@ -17,6 +17,7 @@
+ #include <IOKit/IOLib.h>
+ #include <pexpert/pexpert.h>
+ 
++#include "MT6358PMIC.h"
+ #include "MT6853PMIF.h"
+ 
+ #define CANNONG_PMIF_PHYS       0x10026000
+@@ -103,6 +104,7 @@ MT6853PMIF::start(IOService *provider)
+ 	IOLog("PMIF: MT6359 read-only handoff hwid=%04x top=%04x topint=%04x psc=%04x/%04x/%04x\n",
+ 	    hwid, top, topint, pscEnable, pscStatus, pscRaw);
+ 	registerService();
++	MappleDTNub::publishChildren(this, provider);
+ 	return true;
+ }
+ 
+diff --git a/iokit/Kernel/arm/MTKDTNub.cpp b/iokit/Kernel/arm/MTKDTNub.cpp
+new file mode 100644
+index 0000000..0222b41
+--- /dev/null
++++ b/iokit/Kernel/arm/MTKDTNub.cpp
+@@ -0,0 +1,50 @@
++/*
++ * Publish nested device-tree entries below MediaTek buses as IOKit nubs.
++ * The MT6781 PMIC wrapper and the MT6853 PMIF both use this helper.
++ */
++#include <pexpert/arm64/board_config.h>
++
++#if defined(MT6781) || defined(MT6853)
++#include <IOKit/IOLib.h>
++#include <IOKit/IOService.h>
++#include <IOKit/IODeviceTreeSupport.h>
++
++#include "MT6358PMIC.h"
++
++OSDefineMetaClassAndStructors(MappleDTNub, IOService);
++
++bool
++MappleDTNub::compareName(OSString *name, OSString **matched) const
++{
++	return IODTCompareNubName(this, name, matched);
++}
++
++void
++MappleDTNub::publishChildren(IOService *parent, IORegistryEntry *dtEntry)
++{
++	OSIterator *iter = dtEntry->getChildIterator(gIODTPlane);
++	if (iter == NULL) {
++		return;
++	}
++	OSArray *children = OSArray::withCapacity(4);
++	IORegistryEntry *child;
++	while (children && (child = (IORegistryEntry *)iter->getNextObject())) {
++		children->setObject(child);     /* init() below reparents entries: iterate a copy */
++	}
++	iter->release();
++	for (unsigned int i = 0; children && i < children->getCount(); i++) {
++		child = (IORegistryEntry *)children->getObject(i);
++		MappleDTNub *nub = new MappleDTNub;
++		if (nub == NULL) {
++			continue;
++		}
++		if (!nub->init(child, gIODTPlane) || !nub->attach(parent)) {
++			nub->release();
++			continue;
++		}
++		nub->registerService();
++		nub->release();
++	}
++	OSSafeReleaseNULL(children);
++}
++#endif /* MT6781 or MT6853 */
+diff --git a/iokit/Kernel/arm/MTKPwrap.cpp b/iokit/Kernel/arm/MTKPwrap.cpp
+index d6602c6..ca44f1f 100644
+--- a/iokit/Kernel/arm/MTKPwrap.cpp
++++ b/iokit/Kernel/arm/MTKPwrap.cpp
+@@ -422,44 +422,6 @@ MTKPwrap::wait(void)
+ 	return gMapplePwrap;
+ }
+ 
+-/* Device-tree children of the PMIC bus. */
+-OSDefineMetaClassAndStructors(MappleDTNub, IOService);
+-
+-bool
+-MappleDTNub::compareName(OSString *name, OSString **matched) const
+-{
+-	return IODTCompareNubName(this, name, matched);
+-}
+-
+-void
+-MappleDTNub::publishChildren(IOService *parent, IORegistryEntry *dtEntry)
+-{
+-	OSIterator *iter = dtEntry->getChildIterator(gIODTPlane);
+-	if (iter == NULL) {
+-		return;
+-	}
+-	OSArray *children = OSArray::withCapacity(4);
+-	IORegistryEntry *child;
+-	while (children && (child = (IORegistryEntry *)iter->getNextObject())) {
+-		children->setObject(child);     /* init() below re-parents the entry: iterate a copy */
+-	}
+-	iter->release();
+-	for (unsigned int i = 0; children && i < children->getCount(); i++) {
+-		child = (IORegistryEntry *)children->getObject(i);
+-		MappleDTNub *nub = new MappleDTNub;
+-		if (nub == NULL) {
+-			continue;
+-		}
+-		if (!nub->init(child, gIODTPlane) || !nub->attach(parent)) {
+-			nub->release();
+-			continue;
+-		}
+-		nub->registerService();
+-		nub->release();
+-	}
+-	OSSafeReleaseNULL(children);
+-}
+-
+ /* bsd/dev/mt6631_wifi.c: the whitelisted regulator fields (writeRegulator). */
+ extern "C" int
+ mtk_pwrap_write_regulator(uint32_t addr, uint32_t mask, uint32_t value)
+diff --git a/iokit/conf/files.arm64 b/iokit/conf/files.arm64
+index e5a215b..4e38878 100644
+--- a/iokit/conf/files.arm64
++++ b/iokit/conf/files.arm64
+@@ -17,6 +17,7 @@ iokit/Kernel/arm/MappleAMFI.cpp                                   optional iokit
+ iokit/Kernel/arm/MappleGIC.cpp                                    optional iokitcpp
+ iokit/Kernel/arm/MappleSurface.cpp                                optional iokitcpp
+ iokit/Kernel/arm/MTKEINT.cpp                                      optional iokitcpp
++iokit/Kernel/arm/MTKDTNub.cpp                                     optional iokitcpp
+ iokit/Kernel/arm/MT6853PMIF.cpp                                   optional iokitcpp
+ iokit/Kernel/arm/CannongGPIOProbe.cpp                             optional iokitcpp
+ iokit/Kernel/arm/hid/CannongFTS8719.cpp                           optional iokitcpp

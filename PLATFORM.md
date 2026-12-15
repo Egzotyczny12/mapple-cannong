@@ -214,9 +214,12 @@ reads. Those reads still require
 PMIF command/ack MMIO writes, but the code has no PMIC-register write path.
 No loader currently grants ownership of PMIF or EINT 118; the patch is not
 built or run, and the XNU power-key path remains disabled. The next code step
-is connecting this transport to a separately gated MT6359P key service after
-EINT 118 ownership and the PMIC interrupt route are established. Exact source
-links and IRQ details are in [`REFS.md`](REFS.md).
+is enabled by patch `0015-mt6853-pmic-nubs.patch`, which shares the existing
+device-tree child publisher with MT6853 and publishes the PMIC subtree after
+the gated probe succeeds. This prepares the service hierarchy only. A future
+MT6359P key service still needs a separately gated EINT 118 handler and a
+narrow PMIC interrupt enable/ack path. Exact source links and IRQ details are
+in [`REFS.md`](REFS.md).
 
 The pinned MT6853 DT routes the pin controller's EINT output to GIC SPI 212;
 MT6853 exposes 128 AP EINT lines. Cannong patch `0009-mt6853-eint.patch`

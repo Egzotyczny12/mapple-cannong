@@ -198,6 +198,27 @@ checks, and contains no PMIC-register write path. It has not been built or
 run. There is still no MT6359P key event service or loader grant for PMIF or
 EINT 118. Treat Linux as GPL-2.0 hardware reference only.
 
+The Linux PMIC IRQ path clarifies the XNU key-service boundary: GPIO/EINT 118
+is the outer active-high PMIC interrupt. Its handler reads top status at
+`0x19e`; PSC is group bit 2. The PSC group's status is at `0x91c`, key press
+and release occupy bits 0–3, and Linux enables each nested event through the
+PSC interrupt-control SET register at `0x912`. It dispatches the named
+PWRKEY/HOMEKEY IRQs and writes back the PSC status bits to acknowledge them
+([PMIC interrupt wiring](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/arch/arm64/boot/dts/mediatek/mt6853.dts#L921-L925),
+[MT6359P IRQ layout](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/include/linux/mfd/mt6359p/irq.h#L17-L26),
+[top PSC group bit](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/include/linux/mfd/mt6359p/registers.h#L4048-L4054),
+[PSC key register and bit layout](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/include/linux/mfd/mt6359p/registers.h#L6436-L6451),
+[MT6359 MFD dispatch and acknowledge](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/mfd/mt6358-core.c#L164-L200),
+[top-level PMIC group dispatch](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/mfd/mt6358-core.c#L203-L224),
+[nested interrupt enable](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/mfd/mt6358-core.c#L227-L247),
+[named key interrupts](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/arch/arm64/boot/dts/mediatek/mt6359p.dtsi#L174-L192),
+[key callback](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/misc/mediatek/pmic/mt6359p/v1/pmic_irq.c#L607-L670)).
+
+Patch `0015-mt6853-pmic-nubs.patch` moves the existing nested-device-tree nub
+helper out of the MT6781-only PMIC wrapper and makes the gated MT6853 PMIF
+publish its PMIC children. This enables future matching of the `mt6359-pmic`
+and `mt-pmic` nodes without enabling or acknowledging any PMIC interrupt.
+
 The live `ts_focal` GPIO specifiers point to pin 14 for IRQ and pin 15 for
 reset. The pinned MT6853 DT names the pin controller `mediatek,mt6853-pinctrl`,
 connects its EINT output to GIC SPI 212, and the pinctrl source sets the MT6853
