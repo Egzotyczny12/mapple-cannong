@@ -85,3 +85,20 @@ Metal-to-Vulkan path.
 
 No GPU result is established on the Redmi Note 9T. A build or host-only shader
 compile does not change that status.
+
+## Failure triage from other ports
+
+These are cross-device reports for diagnosis, not cannong observations. Keep
+the rendering and media paths separate when recording a failure.
+
+| Symptom | Evidence to inspect first | Reference and lesson |
+| --- | --- | --- |
+| White widget or snapshot | iOS `CMPhotoCompressionSessionAddImage` errors for `hvc1`/`-12900`, VideoToolbox tile messages, and encoder session/frame counters. | The tracker marks the OneiOS white-widget report fixed after publishing Apple's `AppleVideoToolboxParavirtualizationDriver` and routing HEVC through Android `MediaCodec`, including iOS 27's `ests/epti/etil/ecti` tile protocol. Its pinned README reports a boot where `encode-fail` reached zero and the owner saw widgets render, while also noting that the counters showed no frame encoded in that boot. See [the issue source](https://github.com/akshaynexus/OneiOS/blob/b948ddff02bd72a468ff755ec1b44f428212816e/kernel/patches/oneios-hosted/codec/README.md) and [the Rust encoder bridge](https://github.com/akshaynexus/OneiOS/tree/b948ddff02bd72a468ff755ec1b44f428212816e/runtime/bridges/encoder). This is a hosted Android path; a native cannong boot has no Android `MediaCodec` backend, so this is not directly reusable without a separate host bridge. |
+| White or black material, widget, or UI surface | Capture Metal and EAGL refusal logs, requested pixel formats, texture/IOSurface IDs, and which process draws the surface. | Tracker reports show distinct causes: an unsupported `RGB8_444_2P` Metal format on the Poco X3 Pro ([source](https://github.com/Jagaimozito/ios-vayu/commit/eefa39a)); a WebKit GPU process that creates a surface but never requests Metal on the Poco F5 Pro ([source](https://github.com/xNekom/ios-mondrian/blob/b77d4d89692cbef884edcd1a8ebbd5de1feabaca/docs/MONDIAN_PORT.md)); and a separate CoreAnimation vibrancy hook failure on an S21 Ultra ([source](https://github.com/rguisantos/S21-baremetal/blob/64e1ad4e63bcfb2b4b146c085fa4fe42c7d3677b/docs/references/tracker-s21u-20261203-vibrancy.md)). Keep CPU snapshots/widgets until the GPU path supports the formats and effects they need. |
+| Present stalls or GPU hangs | Preserve pre/post-present timestamps, fault status, fence state, recovery count, and compositor stacks. | A tracker report from Xperia Z5 records four recovered hangs and a slow present, but no captured stacks to localize the cause ([source](https://github.com/MatveyGatiki/ios-sumire/blob/1edb55f/STATE.md)). Recovery makes the system diagnosable; it does not by itself identify or fix the fault. |
+| OOM under wallpapers | Record available memory, allocation size, GPU mappings, and the surface/shader active at failure. | The tracker has no separate out-of-memory issue entries. Open Mapple's realme 8i release notes warn that heavy wallpapers may exhaust GPU memory on that older 4 GB phone ([tracker source](https://www.reddit.com/r/hackios/comments/1y1vycq/open_mapple_ios_18710_on_mediatek_getting_closer)). This is a cross-device warning, not a cannong measurement. |
+
+When cannong boots produce any of these symptoms, keep the exact logs or a
+pushed report and then add the device issue with that public source. Do not
+infer a GPU failure from a white HEIC snapshot, or infer a codec fix from a
+GPU-rendered frame.
