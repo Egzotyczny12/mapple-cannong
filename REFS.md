@@ -107,6 +107,10 @@ The display identity remains `dsi_vdo_j22_43_03_0c_lcm_drv`. The pinned
 [panel driver](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/gpu/drm/panel/panel_j22_43_03_0c_vdo.c)
 uses compatible `j22_43_03_0c,vdo` and a 1080 × 2340 mode, matching Xiaomi's
 6.53-inch display dimensions; its manufacturer is not identified here. The
+Linux reference configures four-lane RGB888 DSI video with sync-pulse mode,
+low-power packets, EOT, and a non-continuous clock. Its default 60 Hz mode uses
+a 184.507 MHz pixel clock with HSA/HBP/HFP 18/22/114 and VSA/VBP/VFP
+4/28/120 ([mode and DSI settings](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/gpu/drm/panel/panel_j22_43_03_0c_vdo.c#L451-L459), [DSI link](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/gpu/drm/panel/panel_j22_43_03_0c_vdo.c#L684-L688)). The init path toggles reset high for 5 ms, low for 1 ms, then high for 12 ms; sends sleep-out and waits 120 ms before display-on and another 50 ms. Depending on build options and panel state, prepare also enables positive and negative 5.4 V display-bias rails and LM36273 backlight bias ([init and power sequence](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/gpu/drm/panel/panel_j22_43_03_0c_vdo.c#L140-L219), [reset and DCS sequence](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/gpu/drm/panel/panel_j22_43_03_0c_vdo.c#L326-L352)). This GPL driver is a hardware reference only; no code was copied. The initial port should inherit the LK framebuffer and avoid panel power/reset writes until ownership is established. The
 recovery kernel exposes a generic `mediatek,wifi` platform node, but no
 specific Wi-Fi/Bluetooth combo-chip ID was available in this read-only
 session, and recovery exposed no WLAN network interface. The pinned Xiaomi
