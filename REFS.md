@@ -270,17 +270,15 @@ low-power packets, EOT, and a non-continuous clock. Its default 60 Hz mode uses
 a 184.507 MHz pixel clock with HSA/HBP/HFP 18/22/114 and VSA/VBP/VFP
 4/28/120 ([mode and DSI settings](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/gpu/drm/panel/panel_j22_43_03_0c_vdo.c#L451-L459), [DSI link](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/gpu/drm/panel/panel_j22_43_03_0c_vdo.c#L684-L688)). The init path toggles reset high for 5 ms, low for 1 ms, then high for 12 ms; sends sleep-out and waits 120 ms before display-on and another 50 ms. Depending on build options and panel state, prepare also enables positive and negative 5.4 V display-bias rails and LM36273 backlight bias ([init and power sequence](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/gpu/drm/panel/panel_j22_43_03_0c_vdo.c#L140-L219), [reset and DCS sequence](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/gpu/drm/panel/panel_j22_43_03_0c_vdo.c#L326-L352)). This GPL driver is a hardware reference only; no code was copied. The initial port should inherit the LK framebuffer and avoid panel power/reset writes until ownership is established. The
 recovery kernel exposes a generic `mediatek,wifi` platform node, but no
-specific Wi-Fi/Bluetooth combo-chip ID was available in this read-only
-session, and recovery exposed no WLAN network interface. The pinned Xiaomi
+runtime Wi-Fi/Bluetooth combo-chip ID was available in this read-only
+session, and recovery exposed no WLAN network interface. A public boardview
+index for the Redmi Note 9 5G PCB covering M2007J22G/C lists U2402 as
+`MT6631N-2047-BFAL` ([boardview index](https://schemcad.com/ru/s/board/Redmi-NoteXXX/Redmi-Note-9-5G)). The page inconsistently labels the SoC elsewhere as MT6873, so use its U2402 identification as a model-specific lead, not direct proof from this handset. The pinned Xiaomi
 kernel source narrows the software path: [cannon_defconfig](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/arch/arm64/configs/cannon_defconfig#L128-L138) selects
 `CONFIG_MTK_COMBO_CHIP_CONSYS_6853`, enables Wi-Fi and Bluetooth, and sets
 `MTK_FM_CHIP="MT6631_FM"`; the [connectivity Makefile](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/misc/mediatek/connectivity/Makefile#L50-L58) configures AXI WLAN with
 `WLAN_CHIP_ID=6853` and `MTK_COMBO_CHIP=SOC2_2X2`. The [MT6853 platform driver](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/misc/mediatek/connectivity/common/common_main/platform/mt6853.c#L27-L28)
-lists primary ADIE `0x6631` and secondary ADIE `0x6635`. These source settings
-identify the driver family and candidate ADIEs, but do not prove which ADIE
-is populated on this handset. Keep the physical ADIE unknown until a
-device-specific chip-ID observation or reliable board-level source confirms
-it. These GPL kernel files are hardware references only. The Dimensity 800U
+lists primary ADIE `0x6631` and secondary ADIE `0x6635`. Together, the boardview and kernel sources make MT6631N / ADIE `0x6631` the best current chip match for M2007J22G. A live chip-ID observation is still missing, so keep runtime identification and driver initialization unverified. These GPL kernel files are hardware references only. See the [Wi-Fi port notes](docs/WIFI-PORT.md) for the corresponding XNU code, its MT6781 boundary, and the cannong bring-up gates. The Dimensity 800U
 provides the integrated 5G modem; no modem or RF path has been tested by XNU.
 
 ## Revision inventory

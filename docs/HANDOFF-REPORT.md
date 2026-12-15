@@ -38,6 +38,14 @@ from the actual cannong loader path and include every reserved range and dynamic
 assignment; it must also capture the active display scanout address. A summary
 that omits an allocator, owner, or scanout address cannot pass review.
 
+`handoff-check` validates the report's listed ranges; it does not open the
+capture named by `capture.sha256`, recompute that digest, parse the FDT, or
+enumerate LK allocator records. In particular, it cannot detect an omitted
+dynamic request when the producer sets `capture.complete` to true. The report
+producer and reviewer must compare the dynamic request list and digest against
+the sanitized capture itself. The checker still rejects gaps in the ownership
+partition and any listed unresolved request.
+
 ## Producing a capture
 
 The cannong loader still needs a reviewed MT6853 LK entry path and an early
