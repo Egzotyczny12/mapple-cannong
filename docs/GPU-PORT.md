@@ -11,12 +11,27 @@ references rather than a new device observation.
 | Device | GPU and result | Reuse value |
 | --- | --- | --- |
 | [realme Narzo 30 Pro](https://hackios.appaiproxy.com/device/realme-narzo-30-pro) | Same MT6853 and Mali-G57 MC3. The tracker records GPU acceleration as broken, citing a porter report that it is not available yet. [Source post](https://www.reddit.com/r/hackios/comments/1xlq4qr/realme_narzo_30_pro_ios_16716_port). | Best warning for the exact SoC and core count; no reusable XNU GPU driver is listed. |
+| [Redmi Note 11 Pro 4G](https://hackios.appaiproxy.com/device/redmi-note-11-pro) | Mali-G57 MC2 on MT6781. `Nik300/viva-gpu` reports native Metal drawing the full iOS UI; its November 2026 notes measure about 37 fps on the heaviest home-screen animation. Its separate XNU job-manager driver is in `Nik300/ios-viva`, branch `viva`. | Best same-G57 Valhall job-manager and native iOS Metal reference. Core count and MTK board differ; the GPL-3.0-or-later userspace repo adds a section 7(b) attribution term, so use it as design reference unless each intended file's licensing is cleared. |
 | [realme 8i](https://hackios.appaiproxy.com/device/realme-8i) | Mali-G57 MC2. Open Mapple's native Metal stack is Metal → `mapple_gpu_mali` AIR/NIR or Valhall compiler → Mesa Panfrost → `libdrm-xnu` → `MappleGPU`. The tracker has no measured FPS; the maintainer reports a slow UI. Release notes warn that heavy wallpapers can run out of GPU memory. | Closest Open Mapple code and same Valhall v9 job-manager generation, but MT6781 and MC2 power/clocks differ. |
 | [Galaxy A22 5G](https://hackios.appaiproxy.com/device/a22-5g) | Mali-G57 MC2. HakiOS reports Mesa Panfrost GLES at about 43–52 FPS in normal use, with peaks near 58–59; its README says CPU work in the framebuffer path is the limit. [Pinned README](https://github.com/nicolascuaces/hakios-xnu-kernel/blob/3d30c12355609cbf28131966371d26f7f65891d7/README.md). | The `redwood_mali_a22.h` bring-up documents a second G57 v9 job-manager implementation and MT6359 PMIF sequencing, but its MT6833 Samsung clocks and four MFG domains are board-specific. |
 
 The tracker currently associates all three G57 variants with Mesa Panfrost. Its
 per-area records distinguish Open Mapple Metal from the A22 GLES result; those
 results do not prove MC3 support on cannong.
+
+`viva-gpu` is the strongest same-GPU software reference found so far. Its
+Metal plug-in offers two shader paths (AIR → NIR → Panfrost, or AIR → Valhall
+machine code), while `ios-viva` supplies a native XNU job-manager driver and
+the kernel/userspace contract. The upstream reports full UI rendering on the
+MC2 phone, but also documents missing Metal features and GPU faults that can
+blank an app. Its per-process and global memory limits and fault isolation are
+useful design references. Do not copy its board power, clock, MMU or memory
+settings onto MT6853: the Redmi Note 9T has MC3 on a different SoC and its
+MFG/PLL/power path is not interchangeable. `mapple_gpu_mali` is Open Mapple's
+GPL-3.0-or-later-derived implementation of this stack; its XNU and userspace
+files need individual license review before reuse in this tree. The reviewed
+source points are [`Nik300/viva-gpu` at `4f78365`](https://github.com/Nik300/viva-gpu/tree/4f7836533c286c76c003c371dee40e87e6daa345)
+and [`Nik300/ios-viva` branch `viva`, patch `0100`](https://github.com/Nik300/ios-viva/blob/c92006876896defce18ce5a22868e432aec6ebe1/xnu/patches/0100-viva-gpu-mali.patch).
 
 ## New same-GPU Android PanVK references
 
