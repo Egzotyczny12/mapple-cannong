@@ -1,0 +1,157 @@
+diff --git a/iokit/Kernel/arm/CannongMaliInfo.cpp b/iokit/Kernel/arm/CannongMaliInfo.cpp
+new file mode 100644
+index 0000000..4335d7c
+--- /dev/null
++++ b/iokit/Kernel/arm/CannongMaliInfo.cpp
+@@ -0,0 +1,123 @@
++/*
++ * Cannong read-only MT6853 Mali-G57 identity and feature capture.
++ *
++ * This one-shot probe only reads architected Mali ID/feature registers. It
++ * does not enable clocks, change power domains, reset the GPU, configure
++ * interrupts, submit jobs, or write GPU memory. Both the explicit
++ * mp_gpu_info=1 boot argument and an exact cannong-gpu-info-owned=1 device
++ * property are required before mapping. A future loader may set that grant
++ * only after it has established exclusive register ownership and proved the
++ * GPU is already powered and clocked. No current loader supplies it.
++ *
++ * Register offsets follow the Valhall job-manager register map used by the
++ * Open Mapple XNU reference driver; the MT6853 physical aperture and IRQs
++ * come from the pinned board device tree. No Linux driver code is copied.
++ */
++#include <pexpert/arm64/board_config.h>
++
++#if defined(MT6853)
++#include <IOKit/IOLib.h>
++#include <IOKit/IOService.h>
++#include <IOKit/IOMemoryDescriptor.h>
++#include <pexpert/pexpert.h>
++#include <vm/vm_types.h>
++
++#define CANNONG_MALI_PHYS       0x13000000
++#define CANNONG_MALI_MAP_SIZE   0x00004000
++
++#define MALI_GPU_ID             0x000
++#define MALI_L2_FEATURES        0x004
++#define MALI_CORE_FEATURES      0x008
++#define MALI_TILER_FEATURES     0x00c
++#define MALI_MEM_FEATURES       0x010
++#define MALI_MMU_FEATURES       0x014
++#define MALI_AS_PRESENT         0x018
++#define MALI_JS_PRESENT         0x01c
++#define MALI_SHADER_PRESENT_LO  0x100
++#define MALI_SHADER_PRESENT_HI  0x104
++#define MALI_TILER_PRESENT_LO   0x110
++#define MALI_L2_PRESENT_LO      0x120
++#define MALI_COHERENCY_FEATURES 0x300
++
++class CannongMaliInfo : public IOService {
++	OSDeclareDefaultStructors(CannongMaliInfo);
++
++public:
++	virtual bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
++	virtual void free(void) APPLE_KEXT_OVERRIDE;
++
++private:
++	IOMemoryMap *fMap;
++	vm_offset_t fRegs;
++};
++
++OSDefineMetaClassAndStructors(CannongMaliInfo, IOService);
++
++bool
++CannongMaliInfo::start(IOService *provider)
++{
++	fMap = NULL;
++	fRegs = 0;
++
++	uint32_t enabled = 0;
++	OSData *owned = OSDynamicCast(OSData, provider->getProperty("cannong-gpu-info-owned"));
++	if (!PE_parse_boot_argn("mp_gpu_info", &enabled, sizeof(enabled)) || enabled != 1 ||
++	    owned == NULL || owned->getLength() != sizeof(uint32_t) ||
++	    owned->getBytesNoCopy() == NULL ||
++	    *(const uint32_t *)owned->getBytesNoCopy() != 1) {
++		IOLog("GPU INFO: MT6853 read-only capture left off (ownership gate closed)\n");
++		return false;
++	}
++	if (!IOService::start(provider)) {
++		return false;
++	}
++
++	fMap = provider->mapDeviceMemoryWithIndex(0);
++	if (fMap == NULL) {
++		IOLog("GPU INFO: cannot map MT6853 Mali registers\n");
++		return false;
++	}
++	if (fMap->getPhysicalAddress() != (IOPhysicalAddress)CANNONG_MALI_PHYS ||
++	    fMap->getLength() < CANNONG_MALI_MAP_SIZE ||
++	    fMap->getVirtualAddress() == 0) {
++		IOLog("GPU INFO: refusing unexpected MT6853 map pa=%llx len=%llx va=%llx\n",
++		    (unsigned long long)fMap->getPhysicalAddress(),
++		    (unsigned long long)fMap->getLength(),
++		    (unsigned long long)fMap->getVirtualAddress());
++		OSSafeReleaseNULL(fMap);
++		return false;
++	}
++
++	fRegs = (vm_offset_t)fMap->getVirtualAddress();
++	volatile uint32_t const *regs = (volatile uint32_t const *)fRegs;
++	uint32_t gpuID = regs[MALI_GPU_ID / sizeof(uint32_t)];
++	uint32_t l2 = regs[MALI_L2_FEATURES / sizeof(uint32_t)];
++	uint32_t core = regs[MALI_CORE_FEATURES / sizeof(uint32_t)];
++	uint32_t tiler = regs[MALI_TILER_FEATURES / sizeof(uint32_t)];
++	uint32_t mem = regs[MALI_MEM_FEATURES / sizeof(uint32_t)];
++	uint32_t mmu = regs[MALI_MMU_FEATURES / sizeof(uint32_t)];
++	uint32_t as = regs[MALI_AS_PRESENT / sizeof(uint32_t)];
++	uint32_t js = regs[MALI_JS_PRESENT / sizeof(uint32_t)];
++	uint32_t shaderLo = regs[MALI_SHADER_PRESENT_LO / sizeof(uint32_t)];
++	uint32_t shaderHi = regs[MALI_SHADER_PRESENT_HI / sizeof(uint32_t)];
++	uint32_t tilerPresent = regs[MALI_TILER_PRESENT_LO / sizeof(uint32_t)];
++	uint32_t l2Present = regs[MALI_L2_PRESENT_LO / sizeof(uint32_t)];
++	uint32_t coherency = regs[MALI_COHERENCY_FEATURES / sizeof(uint32_t)];
++
++	IOLog("GPU INFO: MT6853 Mali ID=%08x L2=%08x core=%08x tiler=%08x mem=%08x "
++	    "mmu=%08x AS=%08x JS=%08x shader=%08x:%08x tiler-present=%08x "
++	    "L2-present=%08x coherency=%08x (read-only)\n",
++	    gpuID, l2, core, tiler, mem, mmu, as, js, shaderHi, shaderLo,
++	    tilerPresent, l2Present, coherency);
++	registerService();
++	return true;
++}
++
++void
++CannongMaliInfo::free(void)
++{
++	fRegs = 0;
++	OSSafeReleaseNULL(fMap);
++	IOService::free();
++}
++#endif /* MT6853 */
+diff --git a/iokit/KernelConfigTables.cpp b/iokit/KernelConfigTables.cpp
+index bf63d11..7241e60 100644
+--- a/iokit/KernelConfigTables.cpp
++++ b/iokit/KernelConfigTables.cpp
+@@ -75,6 +75,11 @@ const char * gIOKernelConfigTables =
+     "     'IOProviderClass' = IOPlatformDevice;"
+     "     'IONameMatch'     = 'mediatek,gpio';"
+     "   },"
++    "   {"
++    "     'IOClass'         = CannongMaliInfo;"
++    "     'IOProviderClass' = IOPlatformDevice;"
++    "     'IONameMatch'     = 'mediatek,mali';"
++    "   },"
+ #endif
+ #if defined(ARM64_BOARD_CONFIG_MT6781)
+     "   {"
+diff --git a/iokit/conf/files.arm64 b/iokit/conf/files.arm64
+index 7f67a94..d4765b9 100644
+--- a/iokit/conf/files.arm64
++++ b/iokit/conf/files.arm64
+@@ -21,6 +21,7 @@ iokit/Kernel/arm/MTKDTNub.cpp                                     optional iokit
+ iokit/Kernel/arm/MT6853PMIF.cpp                                   optional iokitcpp
+ iokit/Kernel/arm/CannongGPIOProbe.cpp                             optional iokitcpp
+ iokit/Kernel/arm/CannongUFSState.cpp                              optional iokitcpp
++iokit/Kernel/arm/CannongMaliInfo.cpp                               optional iokitcpp
+ iokit/Kernel/arm/hid/CannongFTS8719.cpp                           optional iokitcpp
+ iokit/Kernel/arm/hid/CannongMT6359PowerKey.cpp                    optional iokitcpp
+ iokit/Kernel/arm/hid/MappleHID.cpp                                optional iokitcpp

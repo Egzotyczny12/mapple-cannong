@@ -27,6 +27,7 @@ recovery observations documented in [REFS.md](../REFS.md):
 | `/mapple-ufs` | `0x11270000`, `0x2300` bytes | none added |
 | `/arm-io/pwrap` | `0x10026000` and `0x10028000`, 0x1000 bytes each | GIC SPI 220 → absolute INTID 252, level high |
 | `/arm-io/pwrap/pmic` | no register mapping | APIRQ/EINT line 118, level high |
+| `/arm-io/gpu` | `0x13000000`, `0x4000` bytes | GIC SPIs 364–368 → absolute INTIDs 396–400, level high |
 
 Register addresses are encoded relative to `/arm-io` using the pinned Mapple
 ADT convention. The touch node references the APIRQ phandle and carries the
@@ -66,6 +67,14 @@ is the Linux-described power-key interrupt route. The editor rejects existing
 them. The PMIF and power-key services remain disabled until their boot
 arguments and grants are supplied by a loader that has established exclusive
 ownership; this ADT metadata does not access the PMIC or enable its interrupts.
+
+The Mali node uses the pinned MT6853 register aperture and five Linux-described
+GPU interrupts. The editor rejects `cannong-gpu-info-owned` and never adds it.
+`CannongMaliInfo` only reads the GPU ID and feature registers when both
+`mp_gpu_info=1` and that exact ownership grant are present. The grant must come
+from a loader that has separately established exclusive ownership and verified
+that the GPU is already powered and clocked. The probe does not power, reset,
+configure, or submit work to the GPU.
 
 Keep any base ADT and generated output outside version control; do not include
 personal identifiers or vendor blobs. A real loader still needs a captured LK

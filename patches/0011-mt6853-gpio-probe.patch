@@ -2,7 +2,7 @@
 +++ b/iokit/KernelConfigTables.cpp
 @@ -45,6 +45,11 @@
      "     'IOProviderClass' = IOPlatformDevice;"
-     "     'IONameMatch'     = 'mediatek,mt6853-pinctrl';"
+     "     'IONameMatch'     = 'mediatek,apirq';"
      "   },"
 +    "   {"
 +    "     'IOClass'         = CannongGPIOProbe;"

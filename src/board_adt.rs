@@ -27,6 +27,8 @@ const FB_STRIDE: u32 = 4352;
 const FB_FRAME_SIZE: u64 = ((FB_STRIDE as u64 * FB_HEIGHT as u64 + 0x3fff) & !0x3fff);
 const UFS_PHYS: u64 = 0x1127_0000;
 const UFS_MAP_SIZE: u64 = 0x2300;
+const GPU_PHYS: u64 = 0x1300_0000;
+const GPU_MAP_SIZE: u64 = 0x4000;
 const PMIF_PHYS: u64 = 0x1002_6000;
 const PMIF_SIZE: u64 = 0x1000;
 const PMIF_SPI_MST_PHYS: u64 = 0x1002_8000;
@@ -35,6 +37,7 @@ const GIC_EINT_SPI: u32 = 212;
 const GIC_PMIC_WRAPPER_SPI: u32 = 220;
 const GIC_KEYPAD_SPI: u32 = 74;
 const GIC_SPI4_SPI: u32 = 163;
+const GIC_GPU_SPI_BASE: u32 = 364;
 const IRQ_LEVEL_HIGH: u32 = 4;
 const IRQ_EDGE_RISING: u32 = 1;
 const IRQ_EDGE_FALLING: u32 = 2;
@@ -231,6 +234,7 @@ fn add_peripherals(data: &[u8]) -> Result<Vec<u8>, String> {
         (apirq_path, "cannong-eint-owned"),
         ("mapple-fbcon", "cannong-scanout-owned"),
         ("mapple-ufs", "cannong-ufs-state-owned"),
+        ("arm-io/gpu", "cannong-gpu-info-owned"),
         ("arm-io/pwrap", "cannong-pmif-owned"),
         ("arm-io/pwrap/pmic", "cannong-powerkey-owned"),
     ] {
@@ -346,6 +350,42 @@ fn add_peripherals(data: &[u8]) -> Result<Vec<u8>, String> {
         "interrupts",
         &cells32(&[14, IRQ_EDGE_FALLING]),
         "/arm-io/fts_ts",
+    )?;
+
+    let gpu = arm_io.add("gpu");
+    ensure_compatible(
+        gpu,
+        &["mediatek,mali", "arm,mali-valhall"],
+        "/arm-io/gpu",
+    )?;
+    set_exact(
+        gpu,
+        "reg",
+        &cells64(&[GPU_PHYS - SOC_BASE, GPU_MAP_SIZE]),
+        "/arm-io/gpu",
+    )?;
+    set_exact(
+        gpu,
+        "interrupt-parent",
+        &gic_handle.to_le_bytes(),
+        "/arm-io/gpu",
+    )?;
+    set_exact(
+        gpu,
+        "interrupts",
+        &cells32(&[
+            32 + GIC_GPU_SPI_BASE,
+            IRQ_LEVEL_HIGH,
+            33 + GIC_GPU_SPI_BASE,
+            IRQ_LEVEL_HIGH,
+            34 + GIC_GPU_SPI_BASE,
+            IRQ_LEVEL_HIGH,
+            35 + GIC_GPU_SPI_BASE,
+            IRQ_LEVEL_HIGH,
+            36 + GIC_GPU_SPI_BASE,
+            IRQ_LEVEL_HIGH,
+        ]),
+        "/arm-io/gpu",
     )?;
 
     let pwrap = arm_io.add("pwrap");

@@ -76,7 +76,7 @@
 +    "   {"
      "     'IOClass'         = MTKEINT;"
      "     'IOProviderClass' = IOPlatformDevice;"
-     "     'IONameMatch'     = 'mediatek,mt6853-pinctrl';"
+     "     'IONameMatch'     = 'mediatek,apirq';"
 --- a/iokit/conf/files.arm64
 +++ b/iokit/conf/files.arm64
 @@ -14,6 +14,7 @@

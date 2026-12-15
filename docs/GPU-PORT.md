@@ -91,9 +91,14 @@ Vulkan path can be reused by native XNU.
 1. Keep CPU rendering and the inherited framebuffer as the first display path.
    No GPU MMIO, clock, rail or reset writes are allowed while memory and device
    ownership at LK handoff remain unknown.
-2. After a verified loader handoff and display, add a read-only GPU ID/features
-   capture with a loader grant that proves the GPU is powered and mapped. Record
-   the measured GPU ID, feature registers, interrupt route and cache behavior.
+2. A gated read-only ID/features capture is staged in
+   `patches/0018-mt6853-mali-info.patch`. It validates the `0x13000000/0x4000`
+   mapping and logs the architected GPU ID, feature and present-mask registers.
+   Both `mp_gpu_info=1` and an exact `cannong-gpu-info-owned=1` device property
+   are required before mapping. The current loader supplies neither grant; a
+   future loader must prove exclusive ownership and that the GPU is already
+   powered and clocked. The probe does not touch IRQs or write GPU registers.
+   Record a measured result only after a public boot log exists.
 3. Implement a cannong-specific power/clock layer from MT6853 board sources;
    validate each rail, MFG0/1/2/3/5 domain, PLL transition and IRQ before
    enabling job submission. Keep the default boot path GPU-off.
@@ -105,8 +110,9 @@ Vulkan path can be reused by native XNU.
    wallpapers separately; keep CPU snapshots/widgets until the GPU covers their
    required formats and materials.
 
-No GPU result is established on the Redmi Note 9T. A build or host-only shader
-compile does not change that status.
+No GPU result is established on the Redmi Note 9T. The source probe is
+unbuilt and unrun; a build or host-only shader compile does not change the
+tracker status.
 
 ## Failure triage from other ports
 

@@ -55,7 +55,7 @@ diff --git a/iokit/Kernel/arm/hid/MTKKeypad.cpp b/iokit/Kernel/arm/hid/MTKKeypad
  
  class MTKKeypad : public IOHIDEventService {
  	OSDeclareDefaultStructors(MTKKeypad);
-@@ -46,13 +59,31 @@
+@@ -46,16 +59,34 @@
  protected:
  	virtual UInt32 getPrimaryUsagePage() APPLE_KEXT_OVERRIDE { return kHIDPage_Consumer; }
  	virtual UInt32 getPrimaryUsage() APPLE_KEXT_OVERRIDE { return kHIDUsage_Csmr_ConsumerControl; }
@@ -89,6 +89,9 @@ diff --git a/iokit/Kernel/arm/hid/MTKKeypad.cpp b/iokit/Kernel/arm/hid/MTKKeypad
  	IOWorkLoop             *fWorkLoop;
  	IOInterruptEventSource *fInterrupt;
 +	bool                    fInterruptAdded;
+ 	IOMemoryMap            *fMap;
+ 	vm_offset_t             fRegs;
+ 	uint32_t                fState[KP_NUM_MEMS];
 @@ -77,6 +108,22 @@
  bool
  MTKKeypad::start(IOService *provider)
@@ -228,7 +231,7 @@ diff --git a/iokit/Kernel/arm/hid/MTKKeypad.cpp b/iokit/Kernel/arm/hid/MTKKeypad
 diff --git a/iokit/KernelConfigTables.cpp b/iokit/KernelConfigTables.cpp
 --- a/iokit/KernelConfigTables.cpp
 +++ b/iokit/KernelConfigTables.cpp
-@@ -41,6 +41,11 @@
+@@ -41,7 +41,12 @@
      "     'IONameMatch'     = 'arm,gic-v3';"
      "   },"
      "   {"
@@ -239,7 +242,8 @@ diff --git a/iokit/KernelConfigTables.cpp b/iokit/KernelConfigTables.cpp
 +    "   {"
      "     'IOClass'         = MTKEINT;"
      "     'IOProviderClass' = IOPlatformDevice;"
-     "     'IONameMatch'     = 'mediatek,mt6853-pinctrl';"
+     "     'IONameMatch'     = 'mediatek,apirq';"
+     "   },"
 diff --git a/iokit/conf/files.arm64 b/iokit/conf/files.arm64
 --- a/iokit/conf/files.arm64
 +++ b/iokit/conf/files.arm64

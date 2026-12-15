@@ -329,3 +329,20 @@ XNU service references at the pinned base revision:
 [MappleHIDTouch API](https://github.com/open-mapple/xnu_kernel_mediatek_common/blob/9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c/iokit/Kernel/arm/hid/MappleHIDTouch.h),
 [digitizer event path](https://github.com/open-mapple/xnu_kernel_mediatek_common/blob/9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c/iokit/Kernel/arm/hid/MappleHID.cpp#L399-L508),
 [different ILI7807S driver](https://github.com/open-mapple/xnu_kernel_mediatek_common/blob/9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c/iokit/Kernel/arm/hid/ILI7807S.cpp).
+
+## Mali-G57 GPU information capture
+
+The pinned MT6853 device tree describes a Mali aperture at `0x13000000` of
+size `0x4000`, with GPU, MMU, JOB, EVENT and PWR interrupts on GIC SPIs
+364–368. The host ADT editor now adds this node but refuses to add the
+`cannong-gpu-info-owned` grant. Patch `0018-mt6853-mali-info.patch` adds a
+default-off service that validates the mapped range and reads only the Mali
+ID, feature, and present-mask registers. It requires both
+`mp_gpu_info=1` and the exact four-byte grant; no current loader supplies
+either. A future loader must independently establish exclusive register
+ownership and that the GPU is already powered and clocked. The probe does not
+enable clocks, change power domains, configure interrupts, reset the GPU, or
+submit jobs. It is not built or run, so cannong's live GPU identity and
+handoff state remain unknown.
+
+Sources: [pinned MT6853 GPU node](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/arch/arm64/boot/dts/mediatek/mt6853.dts#L3091-L3135), [Open Mapple's Valhall register definitions](https://github.com/open-mapple/xnu_kernel_mediatek_common/blob/9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c/iokit/Kernel/arm/MappleGPU.cpp#L56-L99).
