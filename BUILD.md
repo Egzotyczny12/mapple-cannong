@@ -163,3 +163,23 @@ no test target was run.
 | cannong-kernel.unstripped | 19725144 | 6cf39194af03c792b00cb486351457e16068dba1d221b19289a4219fc5a013a1 |
 
 These are local development artifacts; keep them out of source control.
+
+### Software QMU ring manager link build, 2026-12-15
+
+After commit `425abfb`, the incremental Linux build compiled the new software-
+only MTU3 QMU ring manager into the full development kernel. The ARM64 object
+build confirmed there are no undefined Rust runtime symbols. `make linux-check`
+passed, and `cargo run --locked -- kernel-check` accepted both exports with the
+ring manager's four C ABI entry points present. The stripped image has a virtual
+VM span of `0x1004000`; the unstripped image spans `0x13d4000`. Both report an
+entry offset of `0x49f488` from `__TEXT`. These are kernel virtual-layout
+measurements, not physical placement advice.
+
+| Local file under `out/` | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `cannong-kernel` | 15806664 | `a01ed11a0fb4a43567e970cd8cef7b4f769ada9c7660c22dfd65e84f3e260da5` |
+| `cannong-kernel.unstripped` | 19794896 | `bf0e66a1640eaeafae75aafd54ed95911ea04c27a4af0a2d8fb7626ab3ad972f` |
+
+This verifies compilation and linkage only. No test target, MTU3 register,
+phone boot, QMU transfer, USB gadget, or safe physical load window has been
+validated. Keep these local build artifacts out of source control.
