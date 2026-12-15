@@ -83,6 +83,41 @@ marker and form the remaining bytes of the 63-byte report passed to the pure
 decoder. Validate transport status and CRC before calling the decoder.
 Sources: [SPI transfer and CRC](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/input/touchscreen/fts8719/focaltech_spi.c#L43-L150), [FTS8719 report read](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/input/touchscreen/fts8719/focaltech_core.c#L619-L717), [IRQ mode](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/input/touchscreen/fts8719/focaltech_core.c#L759-L770), and [MT6853 SPI4 node](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/arch/arm64/boot/dts/mediatek/mt6853.dts#L5655-L5664).
 
+The 2026-12-15 recovery `getevent -lp` capability list reports `KEY_VOLUMEDOWN`,
+`KEY_VOLUMEUP`, and `KEY_POWER` on `mtk-kpd`. Its sysfs device path is
+`/sys/devices/platform/10010000.kp`, bound to the `mtk-kpd` driver. The pinned
+[MT6853 keypad node](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/arch/arm64/boot/dts/mediatek/mt6853.dts#L957-L961)
+uses compatible `mediatek,kp`, register range `0x10010000` + `0x1000`, and
+GIC SPI 74 edge-rising. This proves the recovery Linux input capabilities and
+SoC description only; no physical key event or XNU keypad access was captured.
+I decoded the recovery DT's 72-entry `mediatek,kpd-hw-init-map` in memory and
+did not save the raw property: hardware bit 0 maps to Linux `KEY_VOLUMEUP`
+(115), bit 1 to `KEY_VOLUMEDOWN` (114), and the other matrix entries are
+zero. The node reports `mediatek,kpd-hw-pwrkey=8` and
+`mediatek,kpd-sw-pwrkey=116`; `cannon_defconfig` enables
+`CONFIG_KPD_PWRKEY_USE_PMIC`, and the Linux driver clears matrix entry 8 and
+routes the PMIC power-key callback through the `mtk-kpd` input device
+([defconfig](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/arch/arm64/configs/cannon_defconfig#L230-L235),
+[key map and PMIC path](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/input/keyboard/mediatek/kpd.c#L160-L175),
+[PMIC key exclusion](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/input/keyboard/mediatek/kpd.c#L398-L410)).
+Recovery also exposes a separate `uinput-goodix` device with extra key
+capabilities; those do not establish additional physical buttons.
+
+The pinned XNU common tree has an `MTKKeypad` service, but its source explicitly
+targets MT6781, matches `mediatek,mt6781-keypad`, and uses product ID `0x6781`.
+It reads five `KP_MEM` registers and gets a bit-to-HID-usage table from ADT
+`keymap` ([driver notes](https://github.com/open-mapple/xnu_kernel_mediatek_common/blob/9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c/iokit/Kernel/arm/hid/MTKKeypad.cpp#L1-L18),
+[class identity](https://github.com/open-mapple/xnu_kernel_mediatek_common/blob/9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c/iokit/Kernel/arm/hid/MTKKeypad.cpp#L38-L55),
+[ADT keymap use](https://github.com/open-mapple/xnu_kernel_mediatek_common/blob/9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c/iokit/Kernel/arm/hid/MTKKeypad.cpp#L91-L115)).
+The Linux MT6853 HAL reads `KP_MEM1..5` as 16-bit values
+([register reads](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/input/keyboard/mediatek/mt6853/hal_kpd.c#L42-L50));
+the XNU reference uses 32-bit loads, so the access width needs reconciliation
+before adaptation. Cannong's matrix map is now known, but its native power key
+needs a separate PMIC path. The Linux configuration selects MT6359P, while the
+existing XNU `MT6358Keys` service targets MT6366; do not assume that service's
+register or interrupt behavior applies to cannong. The realme 8i keymap is
+board-specific and must not be copied.
+
 The live `ts_focal` GPIO specifiers point to pin 14 for IRQ and pin 15 for
 reset. The pinned MT6853 DT names the pin controller `mediatek,mt6853-pinctrl`,
 connects its EINT output to GIC SPI 212, and the pinctrl source sets the MT6853
@@ -142,7 +177,7 @@ All GitHub entries below use main unless labelled otherwise. These are reference
 
 1. Confirm all memory exclusions, clocks, GICv3 and PSCI on MT6853 before placing an image. The [Narzo 30 Pro](https://hackios.appaiproxy.com/device/realme-narzo-30-pro) matches the SoC. Tracker reports touch, partial boot and broken GPU. No reusable XNU source was listed there.
 2. Keep the console visible on the inherited framebuffer. The realme device.conf uses an unrelated touch driver and writable storage. Do not boot those defaults. Identify the active J22 panel before DSI initialization.
-3. Build read-only UFS diagnostics, then use the observed FTS8719-family ID `0x872b` to guide the native SPI input path and validate it with buttons. No writing logs to userdata. iOSPlus10 patch 0367 assumes its own UFS layout. Patch 0360 needs a panic-safe polling transport. Mapple bsd/dev/usb_link.c targets MT6781 MUSB, whereas cannong uses MTU3. Port the transport before enabling UDP 5140 logging or 5141 control. Neither is operational yet; [docs/USB-DEBUG-PORT.md](docs/USB-DEBUG-PORT.md) records the controller gap and implementation gates.
+3. Build read-only UFS diagnostics, then use the observed FTS8719-family ID `0x872b` to guide the native SPI input path. The live keypad map assigns matrix bits 0/1 to volume up/down; power is PMIC-routed. Adapt the XNU keypad width and MT6359P power-key path instead of copying MT6781 values. No writing logs to userdata. iOSPlus10 patch 0367 assumes its own UFS layout. Patch 0360 needs a panic-safe polling transport. Mapple bsd/dev/usb_link.c targets MT6781 MUSB, whereas cannong uses MTU3. Port the transport before enabling UDP 5140 logging or 5141 control. Neither is operational yet; [docs/USB-DEBUG-PORT.md](docs/USB-DEBUG-PORT.md) records the controller gap and implementation gates.
 4. Establish CPU rendering before GPU access. Read the device-specific [Mali-G57 MC3 port notes](docs/GPU-PORT.md): the Narzo 30 Pro has the exact MT6853/G57 MC3 and reports no GPU acceleration; Open Mapple's G57 MC2 Metal stack and the A22's G57 MC2 GLES stack are references, not proof for cannong. Review the GPL-3.0-or-later attribution terms before importing `mapple_gpu_mali`; keep APSL and MIT notices on kernel sources.
 5. Check HEVC separately for white snapshots. OneiOS kernel/patches/oneios-hosted/codec and runtime/bridges/encoder depend on Android MediaCodec. Native XNU cannot assume an Android host. Record Metal failures, memory pressure and GPU faults separately.
 6. Use the MT6853 CONSYS/AXI WLAN configuration as the radio hardware reference, then identify the populated ADIE before adapting Wi-Fi or Bluetooth. Confirm the amplifier and codec path before audio work. Test battery, thermal, radio and camera independently. No iOS subsystem has been proven on this phone.

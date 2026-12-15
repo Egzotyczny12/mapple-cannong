@@ -129,6 +129,22 @@ loader handoff and a captured phone event.
 
 Sources: [pinned FTS SPI framing and CRC](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/input/touchscreen/fts8719/focaltech_spi.c#L39-L105), [FTS report read](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/input/touchscreen/fts8719/focaltech_core.c#L575-L666), [SPI4 device tree node](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/arch/arm64/boot/dts/mediatek/mt6853.dts#L5655-L5664), and [MT6853 SPI4 pin functions](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/pinctrl/mediatek/pinctrl-mtk-mt6853.h#L163-L180).
 
+## MT6853 physical buttons
+
+The 2026-12-15 recovery `getevent -lp` and live keymap identify volume up and
+volume down on the MTK keypad matrix at `0x10010000`, bits 0 and 1. The Linux
+configuration routes power through the PMIC, although it is published on the
+same `mtk-kpd` input device. The decoded mapping and sources are in
+[`REFS.md`](REFS.md); no raw DT property or key event was saved.
+
+Open Mapple's `MTKKeypad` is an MT6781 service. Its provider match and product
+ID need a cannong-specific ADT entry, and its 32-bit register reads differ
+from the MT6853 Linux HAL's 16-bit `KP_MEM1..5` reads. Reconcile the access
+width before adapting it. The existing PMIC key service targets MT6366 while
+the cannong Linux configuration selects MT6359P, so power needs a separately
+validated PMIC path. Keep both services disabled until a loader proves the
+register and PMIC ownership; no button event has been observed under XNU.
+
 The pinned MT6853 DT routes the pin controller's EINT output to GIC SPI 212;
 MT6853 exposes 128 AP EINT lines. Cannong patch `0009-mt6853-eint.patch`
 extends the common XNU `MTKEINT` controller to recognize the MT6853 node and
