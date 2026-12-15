@@ -22,11 +22,18 @@ ADT and boot arguments, and the LK and XNU entry registers. It rejects gaps,
 overlaps, unresolved allocations and entry pointers that disagree with the
 captured ranges.
 
-There is no live LK report to feed it. The current connected session is recovery
-ADB, whose property check returned `ro.product.model=Redmi Note 9T`,
-`ro.product.device=cannon`, and an empty `ro.soc.model`. The recovery kernel's
-memory view cannot establish LK ownership. The checker only validates internal
-consistency and does not approve or select a physical load address.
+There is no live LK report to feed it. A read-only recovery ADB recheck on
+2026-12-15 returned `ro.product.model=Redmi Note 9T`,
+`ro.product.device=cannon`, and `ro.soc.model=mt6853`; this confirms the SoC
+property for that session but provides no LK memory ownership. The recovery
+kernel's memory view cannot establish LK ownership. The checker only validates
+internal consistency and does not approve or select a physical load address.
+
+That recovery recheck reported 3,900,836 kB total RAM, 3,564,436 kB available,
+and 448 MiB CMA total/free. `/proc/iomem` still lists 18 discontiguous System
+RAM extents; `/sys/kernel/mm/cma` and `/sys/kernel/debug/cma` are absent, and
+the live CMA node has no `reg` entry. The active CMA base and all LK-time
+dynamic reservation assignments remain unknown.
 
 ## USB
 

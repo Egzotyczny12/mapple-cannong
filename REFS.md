@@ -6,18 +6,18 @@ The 2026-12-14 read-only recovery ADB check reported `ro.product.model=Redmi Not
 
 After the fastboot query, `fastboot reboot recovery` returned `OKAY` and ADB recovery reappeared. No image, erase, or flash command was issued.
 
-## Current read-only hardware recheck (2026-12-14)
+## Current read-only hardware recheck (2026-12-15)
 
-ADB currently sees the phone in `recovery`. The direct `getprop` reads in this
-session returned `ro.product.model=Redmi Note 9T`, `ro.product.device=cannon`,
-and an empty `ro.soc.model`. An earlier recovery capture recorded
-`ro.soc.model=mt6853` alongside `ro.board.platform=mt6853` and
-`ro.boot.hardware=mt6853`; the observations disagree, so preserve the exact
-context of each property instead of relying on `ro.soc.model` as the SoC
-identifier. That earlier capture also reported `ro.product.name=fox_cannon`.
-The bootloader query reported `product=cannong`; keep `cannong` as this port's
-codename and do not treat it as interchangeable with the recovery product
-property `cannon`.
+ADB sees the phone in `recovery`. The direct `getprop` reads in this check
+returned `ro.product.model=Redmi Note 9T`, `ro.product.device=cannon`, and
+`ro.soc.model=mt6853`; `ro.board.platform` and
+`ro.vendor.mediatek.platform` were empty. This confirms the SoC property for
+this recovery session; the 2026-12-14 recovery read returned an empty value,
+and the earlier capture had non-empty board and hardware properties. Keep the
+context of each capture with its values. The earlier capture also reported
+`ro.product.name=fox_cannon`. The read-only bootloader query on 2026-12-14
+reported `product=cannong`; keep `cannong` as this port's codename and do not
+treat it as interchangeable with the recovery product property `cannon`.
 
 The live CPU info lists eight ARMv8 cores: six with part `0xd05` and two with
 part `0xd0b`. The pinned [MT6853 Linux device tree](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/arch/arm64/boot/dts/mediatek/mt6853.dts)
@@ -28,13 +28,15 @@ Arm's [Cortex-A comparison](https://developer.arm.com/-/media/Arm%20Developer%20
 lists both core designs as Armv8.2-A. Xiaomi identifies the GPU architecture
 as Valhall on its [Redmi Note 9T specs page](https://www.mi.com/global/product/redmi-note-9t/specs/).
 
-Recovery `/proc/meminfo` reports 3,900,836 kB total and 3,571,176 kB
-available. Its `/proc/iomem` exposes 18 discontiguous `System RAM` extents
-totalling 4,148,035,584 bytes (3.863 GiB) within the DT's 4 GiB envelope
-`[0x40000000, 0x140000000)`. This is the running recovery kernel's resource
-map; it is not the LK/fastboot entry handoff and cannot establish a safe
-kernel placement. Dynamic reservations and the proposed high-memory window
-remain unresolved.
+The 2026-12-15 recovery `/proc/meminfo` reports 3,900,836 kB total,
+3,564,436 kB available, and `CmaTotal=CmaFree=458,752 kB` (448 MiB). Its
+`/proc/iomem` exposes 18 discontiguous `System RAM` extents totalling
+4,148,035,584 bytes (3.863 GiB) within the DT's 4 GiB envelope
+`[0x40000000, 0x140000000)`. The CMA sysfs and debugfs directories are absent;
+the DT reservation node still has no `reg` property. This is the running
+recovery kernel's resource map, not the LK/fastboot entry handoff, and cannot
+establish a safe kernel placement. Dynamic reservations and the proposed
+high-memory window remain unresolved.
 
 The recovery block device `sda` reports vendor `SAMSUNG` and model
 `KM5V8001DM-B622` (revision `2302`), and the platform exposes `11270000.ufshci`.
