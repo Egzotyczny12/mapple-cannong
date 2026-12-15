@@ -3,8 +3,10 @@
 //! This checks internal range consistency. It cannot prove that a loader's
 //! ownership labels match live hardware and never chooses a placement.
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    io::Read,
     path::Path,
     process::ExitCode,
 };
@@ -65,7 +67,24 @@ fn array<'a>(v: &'a Value, key: &str, path: &str) -> Result<&'a [Value], String>
         .ok_or_else(|| format!("{path}.{key}: expected array"))
 }
 
-fn read_report(doc: &Value) -> Result<(), String> {
+fn sha256_file(path: &Path) -> Result<String, String> {
+    let mut file = std::fs::File::open(path)
+        .map_err(|e| format!("cannot open sanitized capture {}: {e}", path.display()))?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0; 64 * 1024];
+    loop {
+        let count = file
+            .read(&mut buffer)
+            .map_err(|e| format!("cannot read sanitized capture {}: {e}", path.display()))?;
+        if count == 0 {
+            break;
+        }
+        hasher.update(&buffer[..count]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+fn read_report(doc: &Value, capture_path: &Path) -> Result<(), String> {
     if field(doc, "schema", "report")? != "cannong.lk-handoff.v2" {
         return Err("report.schema: expected cannong.lk-handoff.v2".into());
     }
@@ -89,6 +108,10 @@ fn read_report(doc: &Value) -> Result<(), String> {
     let digest = text(field(capture, "sha256", "capture")?, "capture.sha256")?;
     if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("capture.sha256: expected 64 hexadecimal characters".into());
+    }
+    let actual_digest = sha256_file(capture_path)?;
+    if !digest.eq_ignore_ascii_case(&actual_digest) {
+        return Err("capture.sha256: does not match the supplied sanitized capture".into());
     }
 
     let memory = field(doc, "memory", "report")?;
@@ -463,11 +486,11 @@ fn read_report(doc: &Value) -> Result<(), String> {
     Ok(())
 }
 
-pub fn run(path: &Path) -> ExitCode {
+pub fn run(path: &Path, capture_path: &Path) -> ExitCode {
     let result = std::fs::read(path)
         .map_err(|e| e.to_string())
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).map_err(|e| e.to_string()))
-        .and_then(|doc| read_report(&doc));
+        .and_then(|doc| read_report(&doc, capture_path));
     if let Err(error) = result {
         eprintln!("Handoff report rejected: {error}");
         return ExitCode::FAILURE;

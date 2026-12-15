@@ -1,7 +1,9 @@
 # LK-to-XNU handoff report
 
-`cannongctl handoff-check <report.json>` validates a local `cannong.lk-handoff.v2`
-capture. It checks that the claimed physical ranges are internally consistent.
+`cannongctl handoff-check <report.json> --capture <sanitized-capture>` validates
+a local `cannong.lk-handoff.v2` report and recomputes the SHA-256 of the supplied
+sanitized capture. It checks that the claimed physical ranges are internally
+consistent.
 It does not prove that the capture came from the attached phone, prove that a
 memory owner will release its pages, choose an address, or authorize a boot.
 
@@ -18,7 +20,7 @@ The checker rejects missing fields and incomplete or conflicting ranges.
 | --- | --- |
 | `schema` | `cannong.lk-handoff.v2` |
 | `device` | `model_number: M2007J22G`, `codename: cannong`, `soc: MT6853` |
-| `capture` | `complete: true`, a non-empty `method`, and the 64-character SHA-256 of the sanitized capture used to prepare the report |
+| `capture` | `complete: true`, a non-empty `method`, and the 64-character SHA-256 of the sanitized capture supplied to `--capture` |
 | `memory.dram` | Every live DRAM extent, each as `{name, base, size}` |
 | `memory.ownership` | A disjoint, gap-free owner map covering every DRAM byte. Each `{name, role, base, size, evidence}` identifies the observed owner and source. Roles are `firmware`, `reserved`, `android`, `loader`, `initrd`, `fdt`, `xnu`, or `free-to-xnu`; unknown or pending memory is rejected. |
 | `memory.dynamic_requests` | Every dynamic reservation request from the handoff, with `{name, resolved, role, base, size}`. Every request must be resolved to a range with a matching ownership entry. |
@@ -38,13 +40,14 @@ from the actual cannong loader path and include every reserved range and dynamic
 assignment; it must also capture the active display scanout address. A summary
 that omits an allocator, owner, or scanout address cannot pass review.
 
-`handoff-check` validates the report's listed ranges; it does not open the
-capture named by `capture.sha256`, recompute that digest, parse the FDT, or
-enumerate LK allocator records. In particular, it cannot detect an omitted
-dynamic request when the producer sets `capture.complete` to true. The report
-producer and reviewer must compare the dynamic request list and digest against
-the sanitized capture itself. The checker still rejects gaps in the ownership
-partition and any listed unresolved request.
+`handoff-check` opens only the sanitized file supplied with `--capture` and
+checks that its SHA-256 matches `capture.sha256`. It does not interpret that
+file, parse the FDT, or enumerate LK allocator records. In particular, it
+cannot detect an omitted dynamic request when the producer sets
+`capture.complete` to true. The report producer and reviewer must compare the
+dynamic request list and digest against the sanitized capture itself. The
+checker still rejects gaps in the ownership partition and any listed
+unresolved request.
 
 ## Producing a capture
 
@@ -59,11 +62,12 @@ report with only the fields above.
 Run the checker locally:
 
 ```sh
-cargo run --locked -- handoff-check /path/to/handoff.json
+cargo run --locked -- handoff-check /path/to/handoff.json --capture /path/to/sanitized-capture.json
 ```
 
-A successful check means the report is structurally complete and its listed
-ranges agree, including the framebuffer's agreement with the LK video tag and
+A successful check means the supplied capture matches the report's recorded
+digest, and the report is structurally consistent with its listed ranges,
+including the framebuffer's agreement with the LK video tag and
 the display engine's active scanout address. A human must still review the
 loader source and capture provenance before considering a boot. The command
 never writes to the phone, sets the scanout ownership property, or chooses a

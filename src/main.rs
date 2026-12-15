@@ -44,7 +44,12 @@ enum Action {
     /// Audit local cannong recovery evidence without selecting load addresses.
     Memory { evidence: std::path::PathBuf },
     /// Validate a complete local LK-to-XNU handoff report without approving a boot.
-    HandoffCheck { report: std::path::PathBuf },
+    HandoffCheck {
+        report: std::path::PathBuf,
+        /// Sanitized capture whose SHA-256 is recorded in the report.
+        #[arg(long, value_name = "SANITIZED_CAPTURE")]
+        capture: std::path::PathBuf,
+    },
     /// Add the gated MT6853 peripheral nodes to an existing Apple device tree.
     AdtAddPeripherals {
         input: std::path::PathBuf,
@@ -196,8 +201,8 @@ fn main() -> ExitCode {
     if let Action::Memory { evidence } = &cli.action {
         return memory::run(evidence);
     }
-    if let Action::HandoffCheck { report } = &cli.action {
-        return handoff::run(report);
+    if let Action::HandoffCheck { report, capture } = &cli.action {
+        return handoff::run(report, capture);
     }
     if let Action::AdtAddPeripherals { input, output } = &cli.action {
         return board_adt::run(input, output);

@@ -68,7 +68,7 @@ Run `rustup target add aarch64-apple-ios`, then `scripts/check-board.sh /path/to
 
 Run `cargo test --locked` for host checks. Run `cargo run --locked -- memory /path/to/evidence.json` against the local recovery observation described in [the platform notes](PLATFORM.md). A recognized snapshot returns 2 because it cannot establish a safe load window.
 
-For a future complete loader capture, use `cargo run --locked -- handoff-check /path/to/handoff.json`. The required fields and limits are in [the handoff report format](docs/HANDOFF-REPORT.md). The checker validates internal range consistency only; it does not select or approve a boot placement.
+For a future complete loader capture, use `cargo run --locked -- handoff-check /path/to/handoff.json --capture /path/to/sanitized-capture.json`. The checker verifies the capture SHA-256 and internal range consistency only; it does not select or approve a boot placement. The required fields and limits are in [the handoff report format](docs/HANDOFF-REPORT.md).
 
 ## Kernel development
 
