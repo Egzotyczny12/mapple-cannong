@@ -104,20 +104,26 @@ routes the PMIC power-key callback through the `mtk-kpd` input device
 Recovery also exposes a separate `uinput-goodix` device with extra key
 capabilities; those do not establish additional physical buttons.
 
-The pinned XNU common tree has an `MTKKeypad` service, but its source explicitly
-targets MT6781, matches `mediatek,mt6781-keypad`, and uses product ID `0x6781`.
-It reads five `KP_MEM` registers and gets a bit-to-HID-usage table from ADT
-`keymap` ([driver notes](https://github.com/open-mapple/xnu_kernel_mediatek_common/blob/9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c/iokit/Kernel/arm/hid/MTKKeypad.cpp#L1-L18),
+The pinned XNU common tree has an `MTKKeypad` service, but its base personality
+targets `mediatek,mt6781-keypad` and uses product ID `0x6781`. It reads five
+`KP_MEM` registers and gets a bit-to-HID-usage table from ADT `keymap`
+([driver notes](https://github.com/open-mapple/xnu_kernel_mediatek_common/blob/9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c/iokit/Kernel/arm/hid/MTKKeypad.cpp#L1-L18),
 [class identity](https://github.com/open-mapple/xnu_kernel_mediatek_common/blob/9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c/iokit/Kernel/arm/hid/MTKKeypad.cpp#L38-L55),
 [ADT keymap use](https://github.com/open-mapple/xnu_kernel_mediatek_common/blob/9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c/iokit/Kernel/arm/hid/MTKKeypad.cpp#L91-L115)).
 The Linux MT6853 HAL reads `KP_MEM1..5` as 16-bit values
-([register reads](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/input/keyboard/mediatek/mt6853/hal_kpd.c#L42-L50));
-the XNU reference uses 32-bit loads, so the access width needs reconciliation
-before adaptation. Cannong's matrix map is now known, but its native power key
-needs a separate PMIC path. The Linux configuration selects MT6359P, while the
-existing XNU `MT6358Keys` service targets MT6366; do not assume that service's
-register or interrupt behavior applies to cannong. The realme 8i keymap is
-board-specific and must not be copied ([realme ADT](https://github.com/open-mapple/xnu_device_realme_spaced/blob/24708959dce68bd823aa645d5a5d2395a887e506/adt.py#L22-L32),
+([register reads](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/input/keyboard/mediatek/mt6853/hal_kpd.c#L42-L50),
+[register offsets and 72-key geometry](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/input/keyboard/mediatek/mt6853/hal_kpd.h#L14-L53)).
+Patch `0013-mt6853-keypad.patch` adapts the XNU service for cannong with
+16-bit MMIO, the 72-position bitmap, volume mappings for bits 0/1, the
+`mediatek,kp` match and a loader ownership gate. It also restores the service
+to the development kernel profile. It does not initialize the keypad scan or
+interrupt path, and no loader currently grants ownership. This is staged code,
+not evidence of an XNU key event. Linux is a GPL-2.0 hardware reference only;
+no Linux driver code is copied. Cannong's power key remains separate: Linux
+routes it through the PMIC, the configuration selects MT6359P, and the existing
+XNU `MT6358Keys` service targets MT6366. Do not copy that service's register or
+interrupt assumptions. The realme 8i keymap is board-specific and must not be
+copied ([realme ADT](https://github.com/open-mapple/xnu_device_realme_spaced/blob/24708959dce68bd823aa645d5a5d2395a887e506/adt.py#L22-L32),
 [MT6366 service](https://github.com/open-mapple/xnu_kernel_mediatek_common/blob/9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c/iokit/Kernel/arm/hid/MT6358Keys.cpp#L1-L18)).
 
 The live `ts_focal` GPIO specifiers point to pin 14 for IRQ and pin 15 for

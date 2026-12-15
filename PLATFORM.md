@@ -137,13 +137,23 @@ configuration routes power through the PMIC, although it is published on the
 same `mtk-kpd` input device. The decoded mapping and sources are in
 [`REFS.md`](REFS.md); no raw DT property or key event was saved.
 
-Open Mapple's `MTKKeypad` is an MT6781 service. Its provider match and product
-ID need a cannong-specific ADT entry, and its 32-bit register reads differ
-from the MT6853 Linux HAL's 16-bit `KP_MEM1..5` reads. Reconcile the access
-width before adapting it. The existing PMIC key service targets MT6366 while
-the cannong Linux configuration selects MT6359P, so power needs a separately
-validated PMIC path. Keep both services disabled until a loader proves the
-register and PMIC ownership; no button event has been observed under XNU.
+Patch `0013-mt6853-keypad.patch` adapts the existing XNU service to the
+`mediatek,kp` provider, reads the five `KP_MEM` registers as 16-bit values, and
+maps the observed matrix bits 0/1 to volume up/down. It restores the source to
+the development kernel profile after patch `0003` excluded it. The service
+returns before mapping hardware unless `mp_keypad=1` and the provider carries
+an exact four-byte `cannong-keypad-owned=1` grant; it then accepts only
+physical base `0x10010000` and a range of at least `0x18`. The current loader
+sets neither gate. A future loader may grant it only after confirming keypad
+scan state, GIC ownership and SPI 74 routing, plus exclusive ownership of the
+register range. No key event has been captured under XNU, so the code is
+unverified and the tracker state stays unknown.
+
+Power remains a separate path. Linux routes the power key through the PMIC,
+while cannong's kernel configuration selects MT6359P. The existing XNU
+`MT6358Keys` service targets MT6366; its PMIC register and interrupt behavior
+cannot be assumed compatible. The XNU power-key path remains disabled and
+unimplemented for cannong.
 
 The pinned MT6853 DT routes the pin controller's EINT output to GIC SPI 212;
 MT6853 exposes 128 AP EINT lines. Cannong patch `0009-mt6853-eint.patch`

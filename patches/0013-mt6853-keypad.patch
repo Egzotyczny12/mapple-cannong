@@ -1,0 +1,218 @@
+diff --git a/iokit/Kernel/arm/hid/MTKKeypad.cpp b/iokit/Kernel/arm/hid/MTKKeypad.cpp
+--- a/iokit/Kernel/arm/hid/MTKKeypad.cpp
++++ b/iokit/Kernel/arm/hid/MTKKeypad.cpp
+@@ -1,15 +1,16 @@
+ /*
+- * MT6781: MediaTek keypad controller ("kp", 0x10010000) as an HID
+- * button service. Matches the /arm-io/keypad nub ("mediatek,mt6781-keypad")
+- * and takes its edge interrupt through the GIC interrupt controller
+- * (MappleGIC.cpp) on its own work loop; no polling.
++ * MediaTek keypad controller ("kp", 0x10010000) as an HID button service.
++ * The MT6781 port matches "mediatek,mt6781-keypad"; cannong matches
++ * "mediatek,kp" and has a separate ownership gate and 16-bit register path.
++ * It takes its edge interrupt through the GIC interrupt controller
++ * (MappleGIC.cpp) on its own work loop; no polling. Cannong must not enable
++ * this path until its loader has established the scan and interrupt setup.
+  *
+- * The controller scans the key matrix by itself (LK sets it up for its boot
+- * menu) and raises an interrupt on every change; KP_MEM1..5 hold one bit per
+- * matrix position, 0 = pressed (Linux drivers/input/keyboard/mt6779-keypad.c).
+- * The ADT property "keymap" lists <bit usage> pairs: bit number in MEM1..5
+- * (MEM1 bit 0 = 0) and a HID consumer-page usage (0xe9 volume up, 0xea
+- * volume down, 0x30 power). Changes of unmapped bits are only logged (the
++ * KP_MEM1..5 hold one bit per matrix position, 0 = pressed. The access width
++ * and number of valid positions differ by SoC; Linux is a hardware reference.
++ * On MT6781, ADT property "keymap" lists <bit usage> pairs: bit number in
++ * MEM1..5 (MEM1 bit 0 = 0) and a HID consumer-page usage (0xe9 volume up,
++ * 0xea volume down, 0x30 power). Changes of unmapped bits are only logged (the
+  * first change of each), which is how the map of a new board is found. On
+  * viva one key shows up in 8 bits (0, 9, 34, 43, 68, 77, 102, 111 for
+  * volume down = kpd-hw-init-map index 0); only the first is mapped.
+@@ -26,14 +27,26 @@
+ #include "IOHIDEventService.h"
+ #include "IOHIDEvent.h"
+ #include "IOHIDUsageTables.h"
++#include <pexpert/arm64/board_config.h>
++#if defined(MT6853)
++#include <pexpert/pexpert.h>
++#endif
+ 
+ extern "C" uint64_t mach_absolute_time(void);
+ 
+ #define KP_STA          0x0000
+ #define KP_MEM(n)       (0x0004 + 4 * (n))      /* n = 0..4 */
+ #define KP_NUM_MEMS     5
++#if defined(MT6853)
++#define KP_BITS_PER_MEM 16
++#define KP_NUM_BITS     72                      /* 4 * 16 + 8 */
++#else
++#define KP_BITS_PER_MEM 32
+ #define KP_NUM_BITS     136                     /* MEM5 has 8 bits */
++#endif
+ #define KP_MAX_KEYS     16
++#define CANNONG_KP_PHYS 0x10010000
++#define CANNONG_KP_MIN_SIZE 0x18
+ 
+ class MTKKeypad : public IOHIDEventService {
+ 	OSDeclareDefaultStructors(MTKKeypad);
+@@ -46,13 +59,30 @@
+ protected:
+ 	virtual UInt32 getPrimaryUsagePage() APPLE_KEXT_OVERRIDE { return kHIDPage_Consumer; }
+ 	virtual UInt32 getPrimaryUsage() APPLE_KEXT_OVERRIDE { return kHIDUsage_Csmr_ConsumerControl; }
+-	virtual UInt32 getProductID() APPLE_KEXT_OVERRIDE { return 0x6781; }
++	virtual UInt32 getProductID() APPLE_KEXT_OVERRIDE
++	{
++#if defined(MT6853)
++		return 0x6853;
++#else
++		return 0x6781;
++#endif
++	}
+ 	virtual OSString *getProduct() APPLE_KEXT_OVERRIDE { return OSString::withCString("MediaTek keypad"); }
+ 
+ private:
+ 	static void interruptOccurred(OSObject *owner, IOInterruptEventSource *src, int count);
+ 	void scan(void);
+-	inline uint32_t rd32(uint32_t off) { return *(volatile uint32_t *)(fRegs + off); }
++	inline uint32_t rdReg(uint32_t off)
++	{
++#if defined(MT6853)
++		return *(volatile uint16_t *)(fRegs + off);
++#else
++		return *(volatile uint32_t *)(fRegs + off);
++#endif
++	}
++#if defined(MT6853)
++	static bool hasCannongGrant(IOService *provider);
++#endif
+ 
+ 	IOWorkLoop             *fWorkLoop;
+ 	IOInterruptEventSource *fInterrupt;
+@@ -77,6 +107,14 @@
+ bool
+ MTKKeypad::start(IOService *provider)
+ {
++#if defined(MT6853)
++	/* Leave the keypad and its interrupt alone unless the loader explicitly
++	 * grants ownership. No current cannong loader supplies this grant. */
++	if (!hasCannongGrant(provider)) {
++		IOLog("KP: MT6853 keypad left untouched (ownership gate closed)\n");
++		return false;
++	}
++#endif
+ 	fWorkLoop = IOWorkLoop::workLoop();
+ 	if (fWorkLoop == NULL || !IOHIDEventService::start(provider)) {
+ 		return false;
+@@ -86,8 +124,29 @@
+ 		IOLog("KP: cannot map registers\n");
+ 		return false;
+ 	}
++#if defined(MT6853)
++	if (fMap->getPhysicalAddress() != (IOPhysicalAddress)CANNONG_KP_PHYS ||
++	    fMap->getLength() < CANNONG_KP_MIN_SIZE || fMap->getVirtualAddress() == 0) {
++		IOLog("KP: refusing unexpected MT6853 map pa=%llx len=%llx\n",
++		    (unsigned long long)fMap->getPhysicalAddress(),
++		    (unsigned long long)fMap->getLength());
++		fMap->release();
++		fMap = NULL;
++		return false;
++	}
++#endif
+ 	fRegs = (vm_offset_t)fMap->getVirtualAddress();
+ 
++#if defined(MT6853)
++	/* Recovery's live 72-entry board map assigns matrix bits 0/1 to volume
++	 * up/down. Matrix bit 8 is the PMIC-routed power key and is intentionally
++	 * not exposed through this AP keypad service. */
++	fKeyBit[0] = 0;
++	fKeyUsage[0] = 0xe9; /* HID Consumer Volume Increment */
++	fKeyBit[1] = 1;
++	fKeyUsage[1] = 0xea; /* HID Consumer Volume Decrement */
++	fNumKeys = 2;
++#else
+ 	OSData *map = OSDynamicCast(OSData, provider->getProperty("keymap"));
+ 	if (map != NULL) {
+ 		const uint32_t *cells = (const uint32_t *)map->getBytesNoCopy();
+@@ -99,11 +158,15 @@
+ 			}
+ 		}
+ 	}
++#endif
+ 
+ 	for (unsigned int i = 0; i < KP_NUM_MEMS; i++) {
+-		fState[i] = rd32(KP_MEM(i));
++		fState[i] = rdReg(KP_MEM(i));
++		if (i == KP_NUM_MEMS - 1) {
++			fState[i] &= 0xff; /* MEM5 has only eight valid matrix bits. */
++		}
+ 	}
+-	IOLog("KP: sta 0x%08x mem %08x %08x %08x %08x %08x, %u mapped keys\n", rd32(KP_STA),
++	IOLog("KP: sta 0x%08x mem %08x %08x %08x %08x %08x, %u mapped keys\n", rdReg(KP_STA),
+ 	    fState[0], fState[1], fState[2], fState[3], fState[4], fNumKeys);
+ 
+ 	fInterrupt = IOInterruptEventSource::interruptEventSource(this, &MTKKeypad::interruptOccurred, provider, 0);
+@@ -116,6 +179,19 @@
+ 	return true;
+ }
+ 
++#if defined(MT6853)
++bool
++MTKKeypad::hasCannongGrant(IOService *provider)
++{
++	uint32_t enabled = 0;
++	OSData *owned = OSDynamicCast(OSData, provider->getProperty("cannong-keypad-owned"));
++	return PE_parse_boot_argn("mp_keypad", &enabled, sizeof(enabled)) && enabled == 1 &&
++	    owned != NULL && owned->getLength() == sizeof(uint32_t) &&
++	    owned->getBytesNoCopy() != NULL &&
++	    *(const uint32_t *)owned->getBytesNoCopy() == 1;
++}
++#endif
++
+ void
+ MTKKeypad::free(void)
+ {
+@@ -146,13 +222,16 @@
+ MTKKeypad::scan(void)
+ {
+ 	for (unsigned int m = 0; m < KP_NUM_MEMS; m++) {
+-		uint32_t now = rd32(KP_MEM(m));
++		uint32_t now = rdReg(KP_MEM(m));
++		if (m == KP_NUM_MEMS - 1) {
++			now &= 0xff;
++		}
+ 		uint32_t changed = now ^ fState[m];
+ 		fState[m] = now;
+ 		while (changed) {
+ 			unsigned int b = (unsigned int)__builtin_ctz(changed);
+ 			changed &= changed - 1;
+-			unsigned int bit = 32 * m + b;
++			unsigned int bit = KP_BITS_PER_MEM * m + b;
+ 			bool down = (now & (1u << b)) == 0;
+ 			UInt32 usage = 0;
+ 			for (uint32_t k = 0; k < fNumKeys; k++) {
+diff --git a/iokit/KernelConfigTables.cpp b/iokit/KernelConfigTables.cpp
+--- a/iokit/KernelConfigTables.cpp
++++ b/iokit/KernelConfigTables.cpp
+@@ -41,6 +41,11 @@
+     "     'IONameMatch'     = 'arm,gic-v3';"
+     "   },"
+     "   {"
++    "     'IOClass'         = MTKKeypad;"
++    "     'IOProviderClass' = IOPlatformDevice;"
++    "     'IONameMatch'     = 'mediatek,kp';"
++    "   },"
++    "   {"
+     "     'IOClass'         = MTKEINT;"
+     "     'IOProviderClass' = IOPlatformDevice;"
+     "     'IONameMatch'     = 'mediatek,mt6853-pinctrl';"
+diff --git a/iokit/conf/files.arm64 b/iokit/conf/files.arm64
+--- a/iokit/conf/files.arm64
++++ b/iokit/conf/files.arm64
+@@ -20,6 +20,7 @@
+ iokit/Kernel/arm/CannongGPIOProbe.cpp                             optional iokitcpp
+ iokit/Kernel/arm/hid/CannongFTS8719.cpp                           optional iokitcpp
+ iokit/Kernel/arm/hid/MappleHID.cpp                                optional iokitcpp
++iokit/Kernel/arm/hid/MTKKeypad.cpp                                optional iokitcpp
+ iokit/Kernel/arm/hid/IOHIDEvent.cpp                              optional iokitcpp
+ iokit/Kernel/arm/hid/IOHIDEventServiceQueue.cpp                  optional iokitcpp
+ iokit/Kernel/arm/hid/IOHIDEventServiceUserClient.cpp             optional iokitcpp
