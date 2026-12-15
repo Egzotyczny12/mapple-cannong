@@ -47,6 +47,30 @@ VSRAM_MD as GPU supplies. The local Android kernel checkout is partial and
 does not contain `drivers/gpu` or `drivers/misc/mediatek`; its device tree is
 the available board-specific source here. [Pinned MT6853 DTS](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/arch/arm64/boot/dts/mediatek/mt6853.dts#L3091-L3135).
 
+## MT6853 power and clock sequence
+
+The pinned MT6853 Linux gpufreq and clock sources establish the board's
+dependencies and sequencing. They are GPL-2.0 hardware references only; this
+summary does not authorize copying their implementation into the APSL XNU
+tree.
+
+- The device tree binds VSRAM_GPU to VSRAM_MD and VGPU to VPROC1. Linux enables
+  VSRAM before VGPU, then enables MFG domains, then sets the BG3D gate and
+  configures the MFG asynchronous and Q-channel clock controls. Shutdown
+  reverses the main order: gate, domains, VGPU, then VSRAM. This describes the
+  Android driver's path, not a proven-safe XNU sequence or the state LK leaves
+  behind. [MT6853 gpufreq clock controls](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/misc/mediatek/base/power/gpufreq_v1/mt6853/mtk_gpufreq_plat.c#L686-L813), [power order](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/misc/mediatek/base/power/gpufreq_v1/mt6853/mtk_gpufreq_plat.c#L957-L1047), [board bindings](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/arch/arm64/boot/dts/mediatek/mt6853.dts#L3108-L3132).
+- MFG0 and MFG1 are brought up first. MFG2, MFG3 and MFG5 correspond to shader stacks 0, 2 and 4 and are enabled only when the hardware present mask says those stacks exist; power-down reverses that order. Each clock-framework domain also has separate prepare/unprepare and enable/disable operations, so its SRAM/bus handshakes are part of the domain transition. [Domain ordering](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/misc/mediatek/base/power/gpufreq_v1/mt6853/mtk_gpufreq_plat.c#L744-L785), [domain callbacks](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/clk/mediatek/clk-mt6853-pg.c#L3696-L3814).
+- MFG0 has an SRAM power-down/acknowledgement handshake. MFG1 adds `way_en`, four TOPAXI protection stages with status acknowledgements, and its own SRAM handshake. The MFG0/1 power controls use SPM offsets `0x308`/`0x30c`; MFG2/3/5 use `0x310`/`0x314`/`0x31c`. Power-on waits for both `PWR_STATUS` mirrors before releasing clock disable, isolation and reset. Power-off isolates, disables clocks, asserts reset, clears both power bits and waits for both status mirrors to clear. The Linux code contains unbounded polling loops; any XNU implementation must use bounded waits, report the failed stage, and leave the GPU disabled on timeout. [MT6853 MFG0/1 transitions](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/clk/mediatek/clk-mt6853-pg.c#L1209-L1517), [SPM register offsets](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/clk/mediatek/clk-mt6853-pg.c#L135-L153), [MFG2 transition](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/clk/mediatek/clk-mt6853-pg.c#L1519-L1624).
+- APMIXEDSYS is at `0x1000c000`; MT6853 MFGPLL CON0/base is offset `0x268`, CON1 is `0x26c`, and its power control is `0x274`. Linux changes frequency by switching the mux to the sub-clock source, writing PCW/POSDIV in CON1, waiting 20 microseconds, then switching back to the main clock. The source also has a frequency-hopping path, so the exact active transition depends on that configuration. These offsets differ from the MT6781 path; do not transplant Mapple's PLL constants or select an operating point from the Linux table without a measured board voltage/clock baseline. [MT6853 APMIXEDSYS node](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/arch/arm64/boot/dts/mediatek/mt6853.dts#L827-L831), [MT6853 MFGPLL layout](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/clk/mediatek/clk-mt6853.c#L2314-L2320), [frequency switch](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/misc/mediatek/base/power/gpufreq_v1/mt6853/mtk_gpufreq_plat.c#L2488-L2584).
+- MFGCFG's BG3D gate is at `0x13fbf000`: status at offset `0`, set at `+0x4`, clear at `+0x8`, bit 0, parented by `mfg_ref_ck`. This is a gate definition, not proof the register can be accessed by XNU at handoff. [MFGCFG gate](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/clk/mediatek/clk-mt6853-mfgcfg.c#L28-L51).
+
+The next software step is a read-only inventory of the handed-off rail,
+domain, mux, PLL, gate and shader-present state, after the loader's memory map
+and exclusive MMIO ownership are established. Until that is available, keep
+both the power path and ownership grant disabled. No GPU power sequencing has
+been implemented or verified on cannong.
+
 Open Mapple's `MappleGPU.cpp` is wrapped in `#if defined(MT6781)` and documents
 the MT6781 PMIC, PLL and four-domain sequence. It is a useful reference for
 the Mali job-manager and XNU user-client design, but it cannot be enabled on
