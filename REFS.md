@@ -68,7 +68,19 @@ range from XNU placement and logging; it is not a reusable XNU crash buffer.
 
 The recovery block device `sda` reports vendor `SAMSUNG` and model
 `KM5V8001DM-B622` (revision `2302`), and the platform exposes `11270000.ufshci`.
-That confirms UFS rather than eMMC. Xiaomi's [product page](https://www.mi.com/global/product/redmi-note-9t/specs/)
+That confirms UFS rather than eMMC. The pinned MT6853 Linux tree describes a
+UFSHCI register window at `0x11270000` of size `0x2300`, GIC SPI 105, two
+lanes per direction, seven named controller/UniPro/crypto clocks, and an
+MPHY window at `0x11fa0000` of size `0xc000`
+([controller node](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/arch/arm64/boot/dts/mediatek/mt6853.dts#L1205-L1248),
+[MPHY node](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/arch/arm64/boot/dts/mediatek/mt6853.dts#L1386-L1389)).
+The DT marks VCC as a fixed PMIC supply, VCCQ2 as externally supplied, and
+VCCQ unsupported. The Linux platform implementation sequences HCI, UniPro,
+MPHY, and crypto resets and vendor clocks; it is a GPL-2.0 hardware reference
+only, not XNU-ready code ([reset sequence](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/scsi/ufs/mediatek/mt6853/ufs-mtk-platform.c#L510-L595),
+[reset register definitions](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/scsi/ufs/mediatek/mt6853/ufs-mtk-platform.h#L40-L74)).
+No XNU UFS host driver or iOS storage operation has been verified on cannong.
+Xiaomi's [product page](https://www.mi.com/global/product/redmi-note-9t/specs/)
 lists 4 GB + 128 GB as UFS 2.2 and 4 GB + 64 GB as UFS 2.1. The
 [observed Samsung part's catalog](https://mobileicchecker.com/ic/km5v8001dm-b622/)
 associates it with 128 GB UFS 2.1 and 4 GB LPDDR4X;
@@ -245,7 +257,7 @@ identified and evidenced.
 
 1. Confirm all memory exclusions, clocks, GICv3 and PSCI on MT6853 before placing an image. The [Narzo 30 Pro](https://hackios.appaiproxy.com/device/realme-narzo-30-pro) is the same SoC and Mali-G57 MC3. Its Reddit source reports touch and eight CPUs on iOS 16.7.16, boot in progress, and no GPU acceleration; no XNU repository is linked. The same-chip Linux repo above is hardware reference only.
 2. Keep the console visible on the inherited framebuffer. The realme device.conf uses an unrelated touch driver and writable storage. Do not boot those defaults. Identify the active J22 panel before DSI initialization.
-3. Build read-only UFS diagnostics, then use the observed FTS8719-family ID `0x872b` to guide the native SPI input path. The live keypad map assigns matrix bits 0/1 to volume up/down; power is PMIC-routed. Adapt the XNU keypad width and MT6359P power-key path instead of copying MT6781 values. No writing logs to userdata. iOSPlus10 patch 0367 assumes its own UFS layout. Patch 0360 needs a panic-safe polling transport. Mapple bsd/dev/usb_link.c targets MT6781 MUSB, whereas cannong uses MTU3. Port the transport before enabling UDP 5140 logging or 5141 control. Neither is operational yet; [docs/USB-DEBUG-PORT.md](docs/USB-DEBUG-PORT.md) records the controller gap and implementation gates.
+3. Use the MT6853 UFSHCI/MPHY description above to plan a host-driver bring-up after the screen path. Start with device descriptors and read-only capacity/block reads; keep media writes, UNMAP, format and RPMB disabled. The GPL Linux implementation is a hardware reference only. The Samsung part's UFS revision is still unresolved. Then use the observed FTS8719-family ID `0x872b` to guide the native SPI input path. The live keypad map assigns matrix bits 0/1 to volume up/down; power is PMIC-routed. Adapt the XNU keypad width and MT6359P power-key path instead of copying MT6781 values. No writing logs to userdata. iOSPlus10 patch 0367 assumes its own UFS layout. Patch 0360 needs a panic-safe polling transport. Mapple bsd/dev/usb_link.c targets MT6781 MUSB, whereas cannong uses MTU3. Port the transport before enabling UDP 5140 logging or 5141 control. Neither is operational yet; [docs/USB-DEBUG-PORT.md](docs/USB-DEBUG-PORT.md) records the controller gap and implementation gates.
 4. Establish CPU rendering before GPU access. Read the device-specific [Mali-G57 MC3 port notes](docs/GPU-PORT.md): the Narzo 30 Pro has the exact MT6853/G57 MC3 and reports no GPU acceleration; Open Mapple's G57 MC2 Metal stack and the A22's G57 MC2 GLES stack are references, not proof for cannong. Review the GPL-3.0-or-later attribution terms before importing `mapple_gpu_mali`; keep APSL and MIT notices on kernel sources.
 5. Check HEVC separately for white snapshots. OneiOS kernel/patches/oneios-hosted/codec and runtime/bridges/encoder depend on Android MediaCodec. Native XNU cannot assume an Android host. Record Metal failures, memory pressure and GPU faults separately.
 6. Use the MT6853 CONSYS/AXI WLAN configuration as the radio hardware reference, then identify the populated ADIE before adapting Wi-Fi or Bluetooth. Confirm the amplifier and codec path before audio work. Test battery, thermal, radio and camera independently. No iOS subsystem has been proven on this phone.
