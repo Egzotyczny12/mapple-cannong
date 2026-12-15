@@ -1,6 +1,6 @@
 # Redmi Note 9T research
 
-The 2026-12-14 Android 15 ADB check reported M2007J22G, cannong, ro.board.platform=mt6853, ro.vendor.mediatek.platform=MT6853, and fts_ts in dumpsys input. ro.soc.model was empty. Verified boot reported orange. A read-only bootloader fastboot query reported `product=cannong`, `unlocked=yes`, `secure=no`, and `is-userspace=no`. `fastboot boot` support remains unconfirmed because no image was loaded. The 108 GiB data volume is consistent with the [128 GB UFS 2.2 variant](https://www.mi.com/global/product/redmi-note-9t/specs/). The retail SoC is Dimensity 800U with six A55 and two A76 cores and Mali-G57 MC3. The recovery memory node spans 4 GiB but contains reservations. Do not treat it as a contiguous free buffer.
+The 2026-12-14 Android 15 ADB check reported M2007J22G, cannong, ro.board.platform=mt6853, ro.vendor.mediatek.platform=MT6853, and fts_ts in dumpsys input. ro.soc.model was empty. Verified boot reported orange. A read-only bootloader fastboot query reported `product=cannong`, `unlocked=yes`, `secure=no`, and `is-userspace=no`. The same values were confirmed on 2026-12-15; `version-bootloader=cannong-2b192dee0-20230509092603-20231020174432`. `fastboot boot` support remains unconfirmed because no image was loaded. The 108 GiB data volume is consistent with the [128 GB UFS 2.2 variant](https://www.mi.com/global/product/redmi-note-9t/specs/). The retail SoC is Dimensity 800U with six A55 and two A76 cores and Mali-G57 MC3. The recovery memory node spans 4 GiB but contains reservations. Do not treat it as a contiguous free buffer.
 
 The 2026-12-14 read-only recovery ADB check reported `ro.product.model=Redmi Note 9T`, `ro.product.device=cannon`, and an empty `ro.soc.model`. `/proc/meminfo` reported 3,900,840 kB total RAM and `CmaTotal=CmaFree=458,752 kB` (448 MiB). The live DT's `/reserved-memory/zone-movable-cma-memory` requests `size=0x35000000` and `alloc-ranges=<0xc0000000 0x400000000>`, but has no `reg` property. `/proc/iomem` does not label a CMA interval, and recovery exposes neither `/sys/kernel/mm/cma` nor the CMA debugfs directory. This does not reveal the active CMA base, so the proposed high-memory placement remains blocked. The live DT reports PSCI `compatible=arm,psci-1.0`, `method=smc`, and `enable-method=psci` for all eight CPUs. This records the recovery firmware contract; XNU's SMC calls and PSCI CPU_ON remain untested, so secondary startup stays disabled. The recovery boot arguments report `LCM_name=dsi_vdo_j22_43_03_0c_lcm_drv`; the [public device-tree file list](https://github.com/AOSP-on-Cannon/device_xiaomi_cannon/blob/android-12/proprietary-files.txt#L874) includes a matching `dsi_panel_j22_43_03_0c_vdo_mi.xml` configuration, but identifying the panel maker/specification would require its contents.
 
@@ -15,9 +15,11 @@ returned `ro.product.model=Redmi Note 9T`, `ro.product.device=cannon`, and
 this recovery session; the 2026-12-14 recovery read returned an empty value,
 and the earlier capture had non-empty board and hardware properties. Keep the
 context of each capture with its values. The earlier capture also reported
-`ro.product.name=fox_cannon`. The read-only bootloader query on 2026-12-14
-reported `product=cannong`; keep `cannong` as this port's codename and do not
-treat it as interchangeable with the recovery product property `cannon`.
+`ro.product.name=fox_cannon`. The read-only bootloader query on 2026-12-15
+again reported `product=cannong`, `unlocked=yes`, `secure=no`, and
+`is-userspace=no`; keep `cannong` as this port's codename and do not treat it
+as interchangeable with the recovery product property `cannon`. The query
+does not prove `fastboot boot` support.
 
 The live CPU info lists eight ARMv8 cores: six with part `0xd05` and two with
 part `0xd0b`. The pinned [MT6853 Linux device tree](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/arch/arm64/boot/dts/mediatek/mt6853.dts)
