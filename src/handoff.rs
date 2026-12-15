@@ -293,32 +293,26 @@ fn read_report(doc: &Value) -> Result<(), String> {
     if segments.windows(2).any(|w| w[0].0.end > w[1].0.start) {
         return Err("kernel_segments: destinations overlap".into());
     }
-    for name in ["xnu.adt", "xnu.boot_args"] {
-        let range = objects[name].1;
+    let xnu_objects = [
+        "xnu.adt",
+        "xnu.boot_args",
+        "xnu.stack",
+        "display.framebuffer",
+    ];
+    for (i, a) in xnu_objects.iter().enumerate() {
+        let a_range = objects[*a].1;
+        for b in xnu_objects.iter().skip(i + 1) {
+            let b_range = objects[*b].1;
+            if a_range.start < b_range.end && b_range.start < a_range.end {
+                return Err(format!("objects.{a} and objects.{b} overlap"));
+            }
+        }
         if segments
             .iter()
-            .any(|(s, _)| s.start < range.end && range.start < s.end)
+            .any(|(segment, _)| segment.start < a_range.end && a_range.start < segment.end)
         {
-            return Err(format!("objects.{name}: overlaps a kernel segment"));
+            return Err(format!("objects.{a}: overlaps a kernel segment"));
         }
-    }
-    let framebuffer = objects["display.framebuffer"].1;
-    if segments
-        .iter()
-        .any(|(s, _)| s.start < framebuffer.end && framebuffer.start < s.end)
-    {
-        return Err("objects.display.framebuffer overlaps a kernel segment".into());
-    }
-    for name in ["xnu.adt", "xnu.boot_args", "xnu.stack"] {
-        let range = objects[name].1;
-        if range.start < framebuffer.end && framebuffer.start < range.end {
-            return Err(format!("objects.display.framebuffer overlaps objects.{name}"));
-        }
-    }
-    let adt = objects["xnu.adt"].1;
-    let boot_args = objects["xnu.boot_args"].1;
-    if adt.start < boot_args.end && boot_args.start < adt.end {
-        return Err("objects.xnu.adt and objects.xnu.boot_args overlap".into());
     }
 
     let display = field(doc, "display", "report")?;
