@@ -22,6 +22,9 @@ The first-boot logging audit and the MTU3 transport gate are in
 [docs/BOOT-DEBUG-PORT.md](docs/BOOT-DEBUG-PORT.md). The native USB logger is not
 ready for a phone boot yet.
 
+The [display port notes](docs/DISPLAY-PORT.md) record the J22 panel evidence
+and the inherited-framebuffer path for the first native console.
+
 ## Host-side ADT augmentation
 
 `cannongctl adt-add-peripherals BASE.adt OUTPUT.adt` adds the statically mapped
