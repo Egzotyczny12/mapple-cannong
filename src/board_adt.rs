@@ -23,6 +23,8 @@ const FB_WIDTH: u32 = 1080;
 const FB_HEIGHT: u32 = 2340;
 const FB_STRIDE: u32 = 4352;
 const FB_FRAME_SIZE: u64 = ((FB_STRIDE as u64 * FB_HEIGHT as u64 + 0x3fff) & !0x3fff);
+const UFS_PHYS: u64 = 0x1127_0000;
+const UFS_MAP_SIZE: u64 = 0x2300;
 const GIC_EINT_SPI: u32 = 212;
 const GIC_SPI4_SPI: u32 = 163;
 const IRQ_LEVEL_HIGH: u32 = 4;
@@ -218,6 +220,7 @@ fn add_peripherals(data: &[u8]) -> Result<Vec<u8>, String> {
         ("arm-io/gpio", "cannong-fts-gpio-owned"),
         (apirq_path, "cannong-eint-owned"),
         ("mapple-fbcon", "cannong-scanout-owned"),
+        ("mapple-ufs", "cannong-ufs-state-owned"),
     ] {
         if root.find(path).is_some_and(|node| node.get(key).is_some()) {
             return Err(format!(
@@ -316,6 +319,14 @@ fn add_peripherals(data: &[u8]) -> Result<Vec<u8>, String> {
     set_exact(fbcon, "width", &FB_WIDTH.to_le_bytes(), "/mapple-fbcon")?;
     set_exact(fbcon, "height", &FB_HEIGHT.to_le_bytes(), "/mapple-fbcon")?;
     set_exact(fbcon, "stride", &FB_STRIDE.to_le_bytes(), "/mapple-fbcon")?;
+
+    let ufs = root.add("mapple-ufs");
+    set_exact(
+        ufs,
+        "reg",
+        &cells64(&[UFS_PHYS, UFS_MAP_SIZE]),
+        "/mapple-ufs",
+    )?;
 
     Ok(root.flatten())
 }

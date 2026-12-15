@@ -23,6 +23,7 @@ recovery observations documented in [REFS.md](../REFS.md):
 | `/arm-io/spi4` | `0x11018000`, 0x100 bytes | GIC SPI 163 → absolute INTID 195, level high |
 | `/arm-io/fts_ts` | no register mapping | APIRQ/EINT line 14, falling edge |
 | `/mapple-fbcon` | `0x7be80000`, one 16 KiB-rounded frame | inherited LK video tag; no interrupt |
+| `/mapple-ufs` | `0x11270000`, `0x2300` bytes | none added |
 
 Register addresses are encoded relative to `/arm-io` using the pinned Mapple
 ADT convention. The touch node references the APIRQ phandle and carries the
@@ -45,6 +46,13 @@ firmware or clock state, build XNU, or produce a boot image. Static
 Linux/recovery data is not proof that LK handed these peripherals to XNU. The
 checked-in synthetic ADT fixture lacks production board details, and the
 command has not been run on a production ADT or on the phone.
+
+`/mapple-ufs` follows Mapple's root-level UFS node convention. Its `reg` range
+matches the MT6853 state probe's exact aperture. The command rejects an
+existing `cannong-ufs-state-owned` property and never adds it. The probe also
+requires `mp_ufsprobe=1`; with either gate closed it returns before MMIO
+mapping. This ADT entry does not initialize UFS, submit a command, allocate
+DMA, or read storage.
 
 Keep any base ADT and generated output outside version control; do not include
 personal identifiers or vendor blobs. A real loader still needs a captured LK

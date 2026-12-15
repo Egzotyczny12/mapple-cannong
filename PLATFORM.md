@@ -303,10 +303,11 @@ assigns SPI4 to GPIO12/13/97/98 function 2, but the live cannong DT and LK
 handoff do not prove those muxes are set when XNU starts. The checked-in MT6853
 ADT fixture still contains only the GIC under `arm-io`. A new host-only
 `cannongctl adt-add-peripherals` command can augment a supplied ADT with the
-GPIO, EINT, SPI4 and FTS nodes plus the recovery framebuffer candidate. It is
-an offline property editor, not a production ADT builder or loader, and it has
-not been run on a production ADT. The utility does not set GPIO/EINT/scanout
-ownership grants or alter boot arguments.
+GPIO, EINT, SPI4 and FTS nodes, the recovery framebuffer candidate, and the
+UFSHCI aperture used by the read-only state probe. It is an offline property
+editor, not a production ADT builder or loader, and it has not been run on a
+production ADT. The utility does not set GPIO/EINT/scanout/UFS ownership grants
+or alter boot arguments.
 Thus the current GPIO and touch IOKit personalities still cannot match at boot
 from any artifact in this repository. The touch driver expects a separately
 published `fts_ts` nub with an EINT specifier while retaining its GPIO provider
