@@ -65,18 +65,29 @@ userdata; the external debug transport remains unproven.
    allocator establish safe register mappings and physically reachable DMA
    memory. The recovery memory map is not an LK handoff map; DMA placement is
    still unknown.
-2. Resolve whether LK leaves UFSHCI initialized and the link active. If it
+2. After those ownership conditions are captured, the gated
+   `CannongUFSState` probe can take a read-only snapshot of CAP, HCS, HCE,
+   UTRLBA/U, UTRLDBR and UTRLRSR. It requires `mp_ufsprobe=1` plus an exact
+   `cannong-ufs-state-owned=1` loader grant on `/mapple-ufs`. It issues no UIC
+   or SCSI command, performs no DMA and writes no register. The UFSHCI state
+   fields follow the published
+   [UFSHCI register layout](https://cgit.freebsd.org/src/tree/sys/dev/ufshci/ufshci_reg.h?id=1349a733cf2828e0040cabef89eeadc3ff00c40b);
+   the MT6853 aperture is from the pinned board DT. This capture can show
+   whether the host and transfer list appear initialized and idle; it cannot
+   prove that the UFS link is negotiated or that descriptors can be read.
+3. Use that observation to resolve whether LK leaves UFSHCI initialized. If it
    does not, derive the MT6853 clock, reset, power, and MPHY sequence from the
    pinned Linux reference. Do not assume the MT6781 bootloader contract.
-3. Confirm the `/mapple-ufs` ADT description, UFSHCI address width, request
+4. Confirm the `/mapple-ufs` ADT description, UFSHCI address width, request
    descriptor layout, alignment, cache maintenance, and DMA address limit for
    MT6853 before submitting any request.
-4. The first native storage implementation should expose read-only discovery:
+5. The first native storage implementation should expose read-only discovery:
    controller capability, device descriptors, capacity, and bounded block
    reads. Keep write opcodes and persistent logging out of the cannong path.
-5. Only after read-only block access is understood should partition discovery
+6. Only after read-only block access is understood should partition discovery
    and the iOS root-image arrangement be designed. This work remains ahead of
    the FTS8719 input path in the current bring-up order.
 
-No UFS request has been submitted by XNU on cannong, and no iOS storage
-operation is verified. This document records source research only.
+The read-only state probe is staged but unbuilt and unrun. No UFS request has
+been submitted by XNU on cannong, and no iOS storage operation is verified.
+This document records source research and inactive code only.

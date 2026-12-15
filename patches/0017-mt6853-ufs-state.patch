@@ -1,0 +1,127 @@
+diff --git a/iokit/KernelConfigTables.cpp b/iokit/KernelConfigTables.cpp
+--- a/iokit/KernelConfigTables.cpp
++++ b/iokit/KernelConfigTables.cpp
+@@ -69,6 +69,11 @@ const char * gIOKernelConfigTables =
+     "     'IONameMatch'     = 'mediatek,mt6853-pwrap';"
+     "   },"
+     "   {"
++    "     'IOClass'         = CannongUFSState;"
++    "     'IOProviderClass' = IOResources;"
++    "     'IOMatchCategory' = CannongUFSState;"
++    "   },"
++    "   {"
+     "     'IOClass'         = CannongMT6359PowerKey;"
+     "     'IOProviderClass' = MappleDTNub;"
+     "     'IONameMatch'     = 'mediatek,mt6359-pmic';"
+diff --git a/iokit/conf/files.arm64 b/iokit/conf/files.arm64
+--- a/iokit/conf/files.arm64
++++ b/iokit/conf/files.arm64
+@@ -21,5 +21,6 @@
+ iokit/Kernel/arm/MT6853PMIF.cpp                                   optional iokitcpp
+ iokit/Kernel/arm/CannongGPIOProbe.cpp                             optional iokitcpp
++iokit/Kernel/arm/CannongUFSState.cpp                              optional iokitcpp
+ iokit/Kernel/arm/hid/CannongFTS8719.cpp                           optional iokitcpp
+ iokit/Kernel/arm/hid/CannongMT6359PowerKey.cpp                    optional iokitcpp
+ iokit/Kernel/arm/hid/MappleHID.cpp                                optional iokitcpp
+diff --git a/iokit/Kernel/arm/CannongUFSState.cpp b/iokit/Kernel/arm/CannongUFSState.cpp
+new file mode 100644
+--- /dev/null
++++ b/iokit/Kernel/arm/CannongUFSState.cpp
+@@ -0,0 +1,97 @@
++/*
++ * Cannong read-only MT6853 UFSHCI handoff-state capture.
++ *
++ * This only records the controller registers needed to decide whether a
++ * later read-only driver may take over an LK-initialized host. It does not
++ * issue UIC or SCSI commands, change controller state, allocate DMA, or
++ * touch storage contents. Both the explicit boot argument and the loader's
++ * exact four-byte ownership grant are required before MMIO is mapped.
++ *
++ * UFSHCI offsets follow the published host-controller register layout; the
++ * MT6853 base and aperture come from its board device tree. No Linux driver
++ * implementation is copied or linked here.
++ */
++#include <pexpert/arm64/board_config.h>
++
++#if defined(MT6853)
++#include <IOKit/IOLib.h>
++#include <IOKit/IOService.h>
++#include <pexpert/device_tree.h>
++#include <pexpert/pexpert.h>
++#include <sys/types.h>
++#include <vm/vm_types.h>
++
++extern "C" vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
++
++#define UFS_PHYS              0x11270000
++#define UFS_MAP_SIZE          0x2300
++#define UFS_REG_CAP           0x00
++#define UFS_REG_HCS           0x30
++#define UFS_REG_HCE           0x34
++#define UFS_REG_UTRLBA        0x50
++#define UFS_REG_UTRLBAU       0x54
++#define UFS_REG_UTRLDBR       0x58
++#define UFS_REG_UTRLRSR       0x60
++
++class CannongUFSState : public IOService {
++	OSDeclareDefaultStructors(CannongUFSState);
++
++public:
++	virtual bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
++};
++
++OSDefineMetaClassAndStructors(CannongUFSState, IOService);
++
++bool
++CannongUFSState::start(IOService *provider)
++{
++	uint32_t enabled = 0;
++	if (!PE_parse_boot_argn("mp_ufsprobe", &enabled, sizeof(enabled)) || enabled != 1) {
++		IOLog("UFS: MT6853 state capture left off (mp_ufsprobe gate closed)\n");
++		return false;
++	}
++	if (!IOService::start(provider)) {
++		return false;
++	}
++
++	DTEntry node = NULL;
++	uintptr_t const *reg = NULL;
++	uint32_t const *owned = NULL;
++	unsigned int size = 0;
++	if (SecureDTLookupEntry(NULL, "/mapple-ufs", &node) != kSuccess ||
++	    SecureDTGetProperty(node, "reg", (void const **)&reg, &size) != kSuccess ||
++	    size != 2 * sizeof(*reg) || reg == NULL ||
++	    reg[0] != UFS_PHYS || reg[1] != UFS_MAP_SIZE) {
++		IOLog("UFS: refusing missing or unexpected MT6853 /mapple-ufs range\n");
++		return false;
++	}
++	size = 0;
++	if (SecureDTGetProperty(node, "cannong-ufs-state-owned",
++	    (void const **)&owned, &size) != kSuccess || size != sizeof(*owned) ||
++	    owned == NULL || *owned != 1) {
++		IOLog("UFS: MT6853 state capture left off (ownership grant missing)\n");
++		return false;
++	}
++
++	vm_offset_t regs = ml_io_map((vm_offset_t)reg[0], (vm_size_t)reg[1]);
++	if (regs == 0) {
++		IOLog("UFS: cannot map MT6853 UFSHCI registers\n");
++		return false;
++	}
++
++	/* Read-only snapshot. Do not read interrupt-status registers or write
++	 * any controller register; request-list registers below are read only. */
++	uint32_t cap = *(volatile uint32_t *)(regs + UFS_REG_CAP);
++	uint32_t hcs = *(volatile uint32_t *)(regs + UFS_REG_HCS);
++	uint32_t hce = *(volatile uint32_t *)(regs + UFS_REG_HCE);
++	uint32_t utrlba = *(volatile uint32_t *)(regs + UFS_REG_UTRLBA);
++	uint32_t utrlbau = *(volatile uint32_t *)(regs + UFS_REG_UTRLBAU);
++	uint32_t utrldbr = *(volatile uint32_t *)(regs + UFS_REG_UTRLDBR);
++	uint32_t utrlrsr = *(volatile uint32_t *)(regs + UFS_REG_UTRLRSR);
++	IOLog("UFS: MT6853 LK snapshot CAP=%08x HCS=%08x HCE=%08x "
++	    "UTRLBA=%08x:%08x UTRLDBR=%08x UTRLRSR=%08x (read-only)\n",
++	    cap, hcs, hce, utrlbau, utrlba, utrldbr, utrlrsr);
++	registerService();
++	return true;
++}
++#endif /* MT6853 */
