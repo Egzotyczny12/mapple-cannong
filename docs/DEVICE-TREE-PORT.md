@@ -19,6 +19,7 @@ recovery observations documented in [REFS.md](../REFS.md):
 | ADT node | Register range | Interrupt route |
 | --- | --- | --- |
 | `/arm-io/gpio` | `0x10005000`, 0x1000 bytes | none added |
+| `/arm-io/keypad` | `0x10010000`, 0x1000 bytes | GIC SPI 74 → absolute INTID 106, rising edge |
 | `/arm-io/apirq` | `0x1000b000`, 0x1000 bytes | GIC SPI 212 → absolute INTID 244, level high |
 | `/arm-io/spi4` | `0x11018000`, 0x100 bytes | GIC SPI 163 → absolute INTID 195, level high |
 | `/arm-io/fts_ts` | no register mapping | APIRQ/EINT line 14, falling edge |
@@ -39,7 +40,9 @@ requires that grant plus agreement with the boot-video base, geometry, stride,
 rotation and offset before mapping scanout. Recovery evidence does not prove
 those conditions at a future XNU handoff.
 
-The command also rejects existing `cannong-fts-gpio-owned` and
+The keypad node maps volume-up and volume-down from the observed matrix bits
+0 and 1. It rejects an existing `cannong-keypad-owned` property and never adds
+that grant. The command also rejects existing `cannong-fts-gpio-owned` and
 `cannong-eint-owned` properties and never adds those grants. It does not choose
 kernel memory ranges, set boot arguments, configure GPIO pinmux, verify
 firmware or clock state, build XNU, or produce a boot image. Static

@@ -25,8 +25,8 @@ ready for a phone boot yet.
 ## Host-side ADT augmentation
 
 `cannongctl adt-add-peripherals BASE.adt OUTPUT.adt` adds the statically mapped
-MT6853 GPIO, APIRQ/EINT, SPI4 and FTS nub properties, a gated framebuffer
-candidate, and the gated UFSHCI register range to a local Apple Device Tree.
+MT6853 GPIO, keypad, APIRQ/EINT, SPI4 and FTS nub properties, a gated
+framebuffer candidate, and the gated UFSHCI register range to a local Apple Device Tree.
 It uses the pinned MIT
 `xnuloader::adt::Node` parser from OneiOS. It does not create a kernel or boot
 image, set ownership grants, or establish that a future LK handoff owns these

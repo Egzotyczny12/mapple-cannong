@@ -13,9 +13,11 @@ use xnuloader::adt::Node;
 const SOC_BASE: u64 = 0x0100_0000;
 const ARM_IO_RANGES_SIZE: u64 = 0x1_0000_0000 - SOC_BASE;
 const GPIO_PHYS: u64 = 0x1000_5000;
+const KEYPAD_PHYS: u64 = 0x1001_0000;
 const EINT_PHYS: u64 = 0x1000_b000;
 const SPI4_PHYS: u64 = 0x1101_8000;
 const GPIO_MAP_SIZE: u64 = 0x1000;
+const KEYPAD_MAP_SIZE: u64 = 0x1000;
 const EINT_MAP_SIZE: u64 = 0x1000;
 const SPI4_MAP_SIZE: u64 = 0x100;
 const FB_PHYS: u64 = 0x7be8_0000;
@@ -26,8 +28,10 @@ const FB_FRAME_SIZE: u64 = ((FB_STRIDE as u64 * FB_HEIGHT as u64 + 0x3fff) & !0x
 const UFS_PHYS: u64 = 0x1127_0000;
 const UFS_MAP_SIZE: u64 = 0x2300;
 const GIC_EINT_SPI: u32 = 212;
+const GIC_KEYPAD_SPI: u32 = 74;
 const GIC_SPI4_SPI: u32 = 163;
 const IRQ_LEVEL_HIGH: u32 = 4;
+const IRQ_EDGE_RISING: u32 = 1;
 const IRQ_EDGE_FALLING: u32 = 2;
 
 fn cells32(cells: &[u32]) -> Vec<u8> {
@@ -218,6 +222,7 @@ fn add_peripherals(data: &[u8]) -> Result<Vec<u8>, String> {
 
     for (path, key) in [
         ("arm-io/gpio", "cannong-fts-gpio-owned"),
+        ("arm-io/keypad", "cannong-keypad-owned"),
         (apirq_path, "cannong-eint-owned"),
         ("mapple-fbcon", "cannong-scanout-owned"),
         ("mapple-ufs", "cannong-ufs-state-owned"),
@@ -238,6 +243,33 @@ fn add_peripherals(data: &[u8]) -> Result<Vec<u8>, String> {
         "reg",
         &cells64(&[GPIO_PHYS - SOC_BASE, GPIO_MAP_SIZE]),
         "/arm-io/gpio",
+    )?;
+
+    let keypad = arm_io.add("keypad");
+    ensure_compatible(keypad, &["mediatek,kp"], "/arm-io/keypad")?;
+    set_exact(
+        keypad,
+        "reg",
+        &cells64(&[KEYPAD_PHYS - SOC_BASE, KEYPAD_MAP_SIZE]),
+        "/arm-io/keypad",
+    )?;
+    set_exact(
+        keypad,
+        "interrupt-parent",
+        &gic_handle.to_le_bytes(),
+        "/arm-io/keypad",
+    )?;
+    set_exact(
+        keypad,
+        "interrupts",
+        &cells32(&[32 + GIC_KEYPAD_SPI, IRQ_EDGE_RISING]),
+        "/arm-io/keypad",
+    )?;
+    set_exact(
+        keypad,
+        "keymap",
+        &cells32(&[0, 0xe9, 1, 0xea]),
+        "/arm-io/keypad",
     )?;
 
     let apirq = arm_io.add("apirq");
