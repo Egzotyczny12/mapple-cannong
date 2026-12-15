@@ -238,11 +238,14 @@ trying to remove an unattached source. Exact sources and IRQ details are in
 
 The pinned MT6853 DT routes the pin controller's EINT output to GIC SPI 212;
 MT6853 exposes 128 AP EINT lines. Cannong patch `0009-mt6853-eint.patch`
-extends the common XNU `MTKEINT` controller to recognize the MT6853 node and
-line count, and includes the source in the ARM64 kernel build. It returns
-before mapping or reading registers unless `mp_eint=1` and the provider has a
-four-byte `cannong-eint-owned=1` property. If enabled later, it accepts only
-memory index 0 at `0x1000b000` with at least 0x1000 bytes.
+extends the common XNU `MTKEINT` controller to recognize the memory-bearing
+`mediatek,apirq` node and line count, and includes the source in the ARM64
+kernel build. The separate `pio` pinctrl node points to the EINT range through
+`reg_base_eint` and has no direct `reg`; it cannot supply the controller's
+register map as memory index 0. `MTKEINT` returns before mapping or reading
+registers unless `mp_eint=1` and the provider has a four-byte
+`cannong-eint-owned=1` property. If enabled later, it accepts only memory
+index 0 at `0x1000b000` with at least 0x1000 bytes.
 
 Patch `0010-mt6853-gic.patch` adds the common `MappleGIC` driver and its
 MT6853 service match. It returns before mapping hardware or installing the
@@ -254,12 +257,18 @@ independently establish exclusive ownership before setting either property;
 the assertions themselves are not proof of ownership.
 
 This adds the gated interrupt-controller path only; MT6853 GPIO and pinmux
-control are still absent. To use the touch interrupt, the loader must resolve
-the pinctrl node's `reg_base_eint` phandle into EINT memory index 0, provide
-the parent GIC SPI 212 specifier, and preserve the GIC distributor resource.
-The pinned Linux DT has a GIC `reg` tuple at `0x0c000000` and size 0x40000;
-the live recovery `apirq` node has no `interrupts` property. No EINT/GPIO
-interrupt has been delivered on the phone.
+control are still absent. The native ADT must publish a memory-bearing EINT
+node with a unique `AAPL,phandle`, `interrupt-controller`,
+`#interrupt-cells = <2>`, and its parent GIC SPI 212 level-high specifier.
+The FTS service's own nub must carry the EINT child specifier `<14 2>` and the
+matching `interrupt-parent`; XNU's `IOInterruptEventSource` registers against
+the nub carrying that specifier. The current FTS service is matched on the
+GPIO controller instead, so its 1 ms polling path cannot simply be replaced
+with an interrupt event source. The pinned Linux DT connects the pinctrl
+output to GIC SPI 212 and gives `apirq` the EINT `reg`; the live recovery
+`apirq` node has no parent `interrupts` property. The loader must construct
+and validate the native ADT route while preserving the GIC distributor
+resource. No EINT/GPIO interrupt has been delivered on the phone.
 
 The 2026-12-14 `make linux-build` compiled and linked both `MappleGIC` and
 `MTKEINT` into the unstripped ARM64 kernel. SHA-256:
@@ -285,11 +294,18 @@ Read-only recovery exposes no `/sys/kernel/debug` mount, so it provides no
 pinctrl debug snapshot to compare; the active mux state remains unknown.
 
 The live recovery tree exposes `mediatek,apirq` at `0x1000b000` and generic
-`mediatek,gpio`; the pinned MT6853 DT uses `mediatek,mt6853-pinctrl` for both
-GPIO and EINT interfaces. The SoC pin table assigns SPI4 to GPIO12/13/97/98
-function 2, but the live cannong DT and LK handoff do not prove those muxes are
-set when XNU starts. The touch service must wait until EINT, GPIO/pinmux, SPI4,
-and the parent GIC are all integrated and the handoff contract is captured.
+`mediatek,gpio`; the pinned MT6853 Linux DT represents GPIO and EINT through
+the pinctrl node, with separate GPIO/EINT phandle targets. The SoC pin table
+assigns SPI4 to GPIO12/13/97/98 function 2, but the live cannong DT and LK
+handoff do not prove those muxes are set when XNU starts. The only checked-in
+MT6853 ADT subset is the host-side fixture described in `BUILD.md`; it contains
+only the GIC under `arm-io`, omitting GPIO, EINT, SPI4 and the FTS nub. The
+repository has no production ADT builder or loader yet. Thus the current GPIO
+and touch IOKit personalities cannot match at boot, even though their source
+is compiled. The next touch integration step is to publish the GPIO and EINT
+nodes and give the FTS service its own interrupt-bearing nub, while retaining
+GPIO access for the bit-banged SPI transport. Add ownership grants only after
+the loader handoff contract is captured.
 
 Sources: [MT6853 GIC node and distributor range](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/arch/arm64/boot/dts/mediatek/mt6853.dts#L515-L526), [MT6853 controller nodes and interrupt route](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/arch/arm64/boot/dts/mediatek/mt6853.dts#L739-L779), [EINT line count](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/pinctrl/mediatek/pinctrl-mt6853.c#L1207-L1212), [SPI4 pin functions](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/pinctrl/mediatek/pinctrl-mtk-mt6853.h#L163-L180), and the [pinned XNU GIC/EINT sources](https://github.com/open-mapple/xnu_kernel_mediatek_common/tree/9b1d659fda5e5e723fc5f6e8f79e0d9b43161a2c/iokit/Kernel/arm).
 

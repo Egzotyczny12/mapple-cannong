@@ -8,8 +8,8 @@
 - * SPI 186 (level high), taken in primary interrupt context.
 + * MediaTek external interrupt controller (EINT, 0x1000b000) as an IOKit
 + * interrupt controller cascaded under the GIC (MappleGIC.cpp). MT6781 matches
-+ * /arm-io/eint; MT6853 matches its pinctrl interrupt-controller node. The
-+ * parent IRQ is supplied by each board's device tree.
++ * /arm-io/eint; MT6853 matches the memory-bearing /arm-io/apirq node. Its
++ * native ADT entry must expose the GIC parent IRQ and EINT phandle.
   *
   * Children use interrupt-parent = the eint phandle and interrupts =
   * <EINT flags> (Linux IRQ_TYPE_*: 1 rising, 2 falling, 4 high, 8 low; both
@@ -138,7 +138,7 @@
 +    "   {"
 +    "     'IOClass'         = MTKEINT;"
 +    "     'IOProviderClass' = IOPlatformDevice;"
-+    "     'IONameMatch'     = 'mediatek,mt6853-pinctrl';"
++    "     'IONameMatch'     = 'mediatek,apirq';"
 +    "   },"
 +#endif
  #if defined(ARM64_BOARD_CONFIG_MT6781)
