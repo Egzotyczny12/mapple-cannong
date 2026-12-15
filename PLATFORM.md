@@ -87,6 +87,8 @@ On Linux, the upstream product selector and ARM64 Mach-O console compilation suc
 
 The [Open Mapple loader](https://github.com/open-mapple/mapple_loader/blob/c716e66bb5f742caed897a6b8751cd95e1b1fb00/shim/holes.c) (main, MIT) excludes the DTB, initrd and fixed reservations, rounds outward to 16 KiB, and adds a SPACED-specific connectivity range. Do not copy that range to cannong.
 
+The helper's [`fdt_reserved`](https://github.com/open-mapple/mapple_loader/blob/c716e66bb5f742caed897a6b8751cd95e1b1fb00/shim/fdt.c#L100-L143) reads `reg` entries from direct children of `/reserved-memory`; it does not assign size/`alloc-ranges` requests. The SPACED-only range is hardcoded precisely because its Wi-Fi and CONSYS allocations are not in LK's tree. Cannong's movable-CMA request has no `reg` in the captured recovery DT, so its possible allocation window is not its assigned range. A cannong handoff must carry exact dynamic ownership or keep those ranges unavailable; candidate counts alone cannot approve a load window.
+
 The memory command counts aligned starts for each request in isolation after clipping its allocation windows to DRAM and subtracting the recovery exclusions. Overlapping windows count a start only once. The archived observation gives 38 starts for movable CMA, 82 for connectivity and 79 for Wi-Fi. All eleven requests have multiple candidates. Counts do not model simultaneous allocation, allocator policy or LK ownership. Capture actual assignments or explicit release decisions before using any region. Exit 2 remains intentional.
 
 ### Who assigns zone-movable CMA
