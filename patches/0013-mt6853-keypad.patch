@@ -55,7 +55,7 @@ diff --git a/iokit/Kernel/arm/hid/MTKKeypad.cpp b/iokit/Kernel/arm/hid/MTKKeypad
  
  class MTKKeypad : public IOHIDEventService {
  	OSDeclareDefaultStructors(MTKKeypad);
-@@ -46,13 +59,30 @@
+@@ -46,13 +59,31 @@
  protected:
  	virtual UInt32 getPrimaryUsagePage() APPLE_KEXT_OVERRIDE { return kHIDPage_Consumer; }
  	virtual UInt32 getPrimaryUsage() APPLE_KEXT_OVERRIDE { return kHIDUsage_Csmr_ConsumerControl; }
@@ -88,10 +88,19 @@ diff --git a/iokit/Kernel/arm/hid/MTKKeypad.cpp b/iokit/Kernel/arm/hid/MTKKeypad
  
  	IOWorkLoop             *fWorkLoop;
  	IOInterruptEventSource *fInterrupt;
-@@ -77,6 +107,14 @@
++	bool                    fInterruptAdded;
+@@ -77,6 +108,22 @@
  bool
  MTKKeypad::start(IOService *provider)
  {
++	fWorkLoop = NULL;
++	fInterrupt = NULL;
++	fInterruptAdded = false;
++	fMap = NULL;
++	fRegs = 0;
++	fNumKeys = 0;
++	fInterrupts = 0;
++	for (unsigned int i = 0; i < KP_NUM_MEMS; i++) fLogged[i] = 0;
 +#if defined(MT6853)
 +	/* Leave the keypad and its interrupt alone unless the loader explicitly
 +	 * grants ownership. No current cannong loader supplies this grant. */
@@ -103,7 +112,7 @@ diff --git a/iokit/Kernel/arm/hid/MTKKeypad.cpp b/iokit/Kernel/arm/hid/MTKKeypad
  	fWorkLoop = IOWorkLoop::workLoop();
  	if (fWorkLoop == NULL || !IOHIDEventService::start(provider)) {
  		return false;
-@@ -86,8 +124,29 @@
+@@ -86,8 +133,29 @@
  		IOLog("KP: cannot map registers\n");
  		return false;
  	}
@@ -133,7 +142,7 @@ diff --git a/iokit/Kernel/arm/hid/MTKKeypad.cpp b/iokit/Kernel/arm/hid/MTKKeypad
  	OSData *map = OSDynamicCast(OSData, provider->getProperty("keymap"));
  	if (map != NULL) {
  		const uint32_t *cells = (const uint32_t *)map->getBytesNoCopy();
-@@ -99,11 +158,15 @@
+@@ -99,11 +167,15 @@
  			}
  		}
  	}
@@ -151,7 +160,19 @@ diff --git a/iokit/Kernel/arm/hid/MTKKeypad.cpp b/iokit/Kernel/arm/hid/MTKKeypad
  	    fState[0], fState[1], fState[2], fState[3], fState[4], fNumKeys);
  
  	fInterrupt = IOInterruptEventSource::interruptEventSource(this, &MTKKeypad::interruptOccurred, provider, 0);
-@@ -116,6 +179,19 @@
+@@ -110,12 +182,30 @@
+-	if (fInterrupt == NULL || fWorkLoop->addEventSource(fInterrupt) != kIOReturnSuccess) {
++	if (fInterrupt == NULL) {
++		IOLog("KP: no interrupt\n");
++		return false;
++	}
++	if (fWorkLoop->addEventSource(fInterrupt) != kIOReturnSuccess) {
+ 		IOLog("KP: no interrupt\n");
+ 		return false;
+ 	}
++	fInterruptAdded = true;
+ 	fInterrupt->enable();
+ 	registerService();
  	return true;
  }
  
@@ -171,7 +192,21 @@ diff --git a/iokit/Kernel/arm/hid/MTKKeypad.cpp b/iokit/Kernel/arm/hid/MTKKeypad
  void
  MTKKeypad::free(void)
  {
-@@ -146,13 +222,16 @@
+@@ -122,11 +212,12 @@
+-	if (fInterrupt != NULL) {
++	if (fInterrupt != NULL && fInterruptAdded) {
+ 		fInterrupt->disable();
+ 		if (fWorkLoop != NULL) {
+ 			fWorkLoop->removeEventSource(fInterrupt);
+ 		}
+ 	}
++	fInterruptAdded = false;
+ 	OSSafeReleaseNULL(fInterrupt);
+ 	OSSafeReleaseNULL(fMap);
+ 	IOHIDEventService::free();
+ 	OSSafeReleaseNULL(fWorkLoop);
+ }
+@@ -146,13 +237,16 @@
  MTKKeypad::scan(void)
  {
  	for (unsigned int m = 0; m < KP_NUM_MEMS; m++) {

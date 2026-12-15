@@ -197,8 +197,10 @@ an exact four-byte `cannong-keypad-owned=1` grant; it then accepts only
 physical base `0x10010000` and a range of at least `0x18`. The current loader
 sets neither gate. A future loader may grant it only after confirming keypad
 scan state, GIC ownership and SPI 74 routing, plus exclusive ownership of the
-register range. No key event has been captured under XNU, so the code is
-unverified and the tracker state stays unknown.
+register range. Startup initializes its cleanup state before checking the gate
+and removes the interrupt event source only if the work loop accepted it. No
+key event has been captured under XNU, so the code is unverified and the
+tracker state stays unknown.
 
 Power remains a separate path. The MT6359P device tree maps PWRKEY press and
 release to PMIC IRQs 48/50 and routes the PMIC interrupt output through GPIO/
@@ -222,8 +224,10 @@ restricted PMIF write path to disable the known PMIC interrupt groups, clear
 their pending status, and enable only PWRKEY press/release. Linux's distinct
 press/release IRQ behavior drives the HID events; no TOPSTATUS polarity is
 assumed. This code has not been built or run. No loader grants PMIF, EINT, or
-power-key ownership, so the key path remains inactive. Exact sources and IRQ
-details are in [`REFS.md`](REFS.md).
+power-key ownership, so the key path remains inactive. Startup records whether
+the EINT event source attached successfully, so failure releases it without
+trying to remove an unattached source. Exact sources and IRQ details are in
+[`REFS.md`](REFS.md).
 
 The pinned MT6853 DT routes the pin controller's EINT output to GIC SPI 212;
 MT6853 exposes 128 AP EINT lines. Cannong patch `0009-mt6853-eint.patch`

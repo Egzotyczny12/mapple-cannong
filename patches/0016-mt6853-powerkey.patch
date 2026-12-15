@@ -279,7 +279,7 @@ new file mode 100644
 index 0000000..d8d2a6a
 --- /dev/null
 +++ b/iokit/Kernel/arm/hid/CannongMT6359PowerKey.cpp
-@@ -0,0 +1,184 @@
+@@ -0,0 +1,192 @@
 +/*
 + * Cannong MT6359 PMIC power key as an HID consumer-control service.
 + *
@@ -330,6 +330,7 @@ index 0000000..d8d2a6a
 +	MT6853PMIF            *fPMIF;
 +	IOWorkLoop             *fWorkLoop;
 +	IOInterruptEventSource *fInterrupt;
++	bool                    fInterruptAdded;
 +	bool                    fDown;
 +	bool                    fOwnsPMICIRQ;
 +	uint32_t                fInterrupts;
@@ -360,6 +361,7 @@ index 0000000..d8d2a6a
 +	fPMIF = NULL;
 +	fWorkLoop = NULL;
 +	fInterrupt = NULL;
++	fInterruptAdded = false;
 +	fDown = false;
 +	fOwnsPMICIRQ = false;
 +	fInterrupts = 0;
@@ -379,10 +381,15 @@ index 0000000..d8d2a6a
 +	/* Register EINT 118 before changing PMIC interrupt enables. */
 +	fInterrupt = IOInterruptEventSource::interruptEventSource(this,
 +	    &CannongMT6359PowerKey::interruptOccurred, provider, 0);
-+	if (fInterrupt == NULL || fWorkLoop->addEventSource(fInterrupt) != kIOReturnSuccess) {
++	if (fInterrupt == NULL) {
 +		IOLog("PMIC KEYS: cannot register the EINT 118 source\n");
 +		return false;
 +	}
++	if (fWorkLoop->addEventSource(fInterrupt) != kIOReturnSuccess) {
++		IOLog("PMIC KEYS: cannot attach the EINT 118 source\n");
++		return false;
++	}
++	fInterruptAdded = true;
 +	IOReturn ret = fPMIF->preparePowerKeyInterrupts();
 +	if (ret != kIOReturnSuccess) {
 +		IOLog("PMIC KEYS: PMIC interrupt setup refused (%d)\n", ret);
@@ -398,12 +405,13 @@ index 0000000..d8d2a6a
 +void
 +CannongMT6359PowerKey::free(void)
 +{
-+	if (fInterrupt != NULL) {
++	if (fInterrupt != NULL && fInterruptAdded) {
 +		fInterrupt->disable();
 +		if (fWorkLoop != NULL) {
 +			fWorkLoop->removeEventSource(fInterrupt);
 +		}
 +	}
++	fInterruptAdded = false;
 +	if (fOwnsPMICIRQ && fPMIF != NULL) {
 +		IOReturn ret = fPMIF->disablePowerKeyInterrupts();
 +		if (ret != kIOReturnSuccess) {
