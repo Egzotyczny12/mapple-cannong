@@ -144,10 +144,12 @@ Sources: [pinned FTS SPI framing and CRC](https://github.com/xiaomi-mt6853-devs/
 ## MT6853 physical buttons
 
 The 2026-12-15 recovery `getevent -lp` and live keymap identify volume up and
-volume down on the MTK keypad matrix at `0x10010000`, bits 0 and 1. The Linux
-configuration routes power through the PMIC, although it is published on the
-same `mtk-kpd` input device. The decoded mapping and sources are in
-[`REFS.md`](REFS.md); no raw DT property or key event was saved.
+volume down on the MTK keypad matrix at `0x10010000`, bits 0 and 1. A separate
+recovery capture recorded down/up events for both volume keys from event1
+(`mtk-kpd`). This confirms Linux input only; no XNU event was captured. The
+Linux configuration routes power through the PMIC, although it is published
+on the same `mtk-kpd` input device. The decoded mapping and sources are in
+[`REFS.md`](REFS.md); no raw DT property was saved.
 
 Patch `0013-mt6853-keypad.patch` adapts the existing XNU service to the
 `mediatek,kp` provider, reads the five `KP_MEM` registers as 16-bit values, and

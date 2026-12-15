@@ -89,7 +89,10 @@ The 2026-12-15 recovery `getevent -lp` capability list reports `KEY_VOLUMEDOWN`,
 [MT6853 keypad node](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/arch/arm64/boot/dts/mediatek/mt6853.dts#L957-L961)
 uses compatible `mediatek,kp`, register range `0x10010000` + `0x1000`, and
 GIC SPI 74 edge-rising. This proves the recovery Linux input capabilities and
-SoC description only; no physical key event or XNU keypad access was captured.
+SoC description. A 2026-12-15 recovery capture from event1 (`mtk-kpd`) recorded
+`KEY_VOLUMEUP` down/up and `KEY_VOLUMEDOWN` down/up, each followed by
+`SYN_REPORT`. This confirms the Linux event names for the two physical volume
+keys; it does not confirm the XNU service or interrupt path.
 I decoded the recovery DT's 72-entry `mediatek,kpd-hw-init-map` in memory and
 did not save the raw property: hardware bit 0 maps to Linux `KEY_VOLUMEUP`
 (115), bit 1 to `KEY_VOLUMEDOWN` (114), and the other matrix entries are
