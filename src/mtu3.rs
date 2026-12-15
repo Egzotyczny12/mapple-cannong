@@ -1,13 +1,13 @@
 #![cfg_attr(not(test), no_std)]
-//! MT6853 peripheral-mode diagnostics. The caller supplies a mapped, clocked
-//! bus reader. Offsets are relative to IPPC and the device MAC respectively.
-//! No address mapping, power sequencing, writes or polling here.
+//! MT6853 board diagnostics, DMA validation, and gated MTU3 EP0 PIO.
+//! The caller owns address mapping, power/clock/PHY setup, and exclusive
+//! controller ownership before invoking hardware accessors.
 use core::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 
-#[path = "usb.rs"]
-pub mod usb;
 #[path = "fts8719.rs"]
 pub mod fts8719;
+#[path = "usb.rs"]
+pub mod usb;
 
 static LAST: AtomicI32 = AtomicI32::new(-5);
 
@@ -24,8 +24,7 @@ const DMA_SYNC_CLEAN: u32 = 0;
 const DMA_SYNC_FLUSH: u32 = 1;
 // Mach-O's final __bss section is only guaranteed 4 KiB alignment by the
 // current linker, so reserve enough extra space to align the usable window.
-const DMA_ARENA_STORAGE_BYTES: usize =
-    DMA_ARENA_BYTES + DMA_ARENA_ALIGN - DMA_CHECK_GRANULE;
+const DMA_ARENA_STORAGE_BYTES: usize = DMA_ARENA_BYTES + DMA_ARENA_ALIGN - DMA_CHECK_GRANULE;
 
 #[repr(C, align(4096))]
 struct Mtu3DmaArena([u8; DMA_ARENA_STORAGE_BYTES]);
@@ -54,15 +53,17 @@ unsafe fn dma_arena_ptr() -> Option<*mut u8> {
 /// translation; -3 for an address outside the controller's 36-bit range; -4
 /// if the arena is not physically contiguous.
 #[no_mangle]
-pub extern "C" fn cannong_mtu3_dma_reserve(
-    translate: Option<extern "C" fn(usize) -> u64>,
-) -> i32 {
-    let Some(translate) = translate else { return -1 };
+pub extern "C" fn cannong_mtu3_dma_reserve(translate: Option<extern "C" fn(usize) -> u64>) -> i32 {
+    let Some(translate) = translate else {
+        return -1;
+    };
     if DMA_ARENA_PA.load(Ordering::Acquire) != 0 {
         return 0;
     }
 
-    let Some(arena) = (unsafe { dma_arena_ptr() }) else { return -2 };
+    let Some(arena) = (unsafe { dma_arena_ptr() }) else {
+        return -2;
+    };
     let va = arena.addr();
     if va & (DMA_ARENA_ALIGN - 1) != 0 {
         return -2;
@@ -109,7 +110,9 @@ pub unsafe extern "C" fn cannong_mtu3_dma_get(
     if pa == 0 {
         return -2;
     }
-    let Some(arena) = (unsafe { dma_arena_ptr() }) else { return -2 };
+    let Some(arena) = (unsafe { dma_arena_ptr() }) else {
+        return -2;
+    };
     unsafe {
         out_va.write(arena);
         out_pa.write(pa);
@@ -157,7 +160,9 @@ pub extern "C" fn cannong_mtu3_dma_sync(
         _ => return -3,
     };
     let Some(sync) = sync else { return -4 };
-    let Some(base) = (unsafe { dma_arena_ptr() }) else { return -5 };
+    let Some(base) = (unsafe { dma_arena_ptr() }) else {
+        return -5;
+    };
     let address = unsafe { base.add(offset) }.addr();
     core::sync::atomic::compiler_fence(Ordering::SeqCst);
     sync(address, length);
@@ -221,8 +226,7 @@ pub unsafe extern "C" fn cannong_mtu3_qmu_prepare_gpd(
 
     if direction == 0 {
         // TX stores the next and buffer address high nibbles in data_buf_len.
-        let high = (((next_pa >> 32) as u16 & 0x0f) << 4)
-            | ((buffer_pa >> 32) as u16 & 0x0f);
+        let high = (((next_pa >> 32) as u16 & 0x0f) << 4) | ((buffer_pa >> 32) as u16 & 0x0f);
         bytes[2..4].copy_from_slice(&high.to_le_bytes());
         bytes[12..14].copy_from_slice(&(length as u16).to_le_bytes());
         if zero_packet != 0 {
@@ -231,8 +235,7 @@ pub unsafe extern "C" fn cannong_mtu3_qmu_prepare_gpd(
     } else {
         // RX stores capacity in data_buf_len and address high nibbles in ext_len.
         bytes[2..4].copy_from_slice(&(length as u16).to_le_bytes());
-        bytes[14] = (((next_pa >> 32) as u8 & 0x0f) << 4)
-            | ((buffer_pa >> 32) as u8 & 0x0f);
+        bytes[14] = (((next_pa >> 32) as u8 & 0x0f) << 4) | ((buffer_pa >> 32) as u8 & 0x0f);
     }
 
     // QMU validates the checksum as though HWO were already set.
@@ -662,15 +665,424 @@ pub unsafe extern "C" fn cannong_mtu3_probe_snapshot(
         return -1;
     };
     match map_owned(mode, owned, |pa, len| mapper(pa, len)) {
-        Ok([infra, pll, usb]) => unsafe {
-            cannong_mtu3_mapped_snapshot(infra, pll, usb, output)
-        },
+        Ok([infra, pll, usb]) => unsafe { cannong_mtu3_mapped_snapshot(infra, pll, usb, output) },
         Err(code) => {
             snapshot.status = code;
             LAST.store(code, Ordering::Relaxed);
             unsafe { output.write(snapshot) };
             code
         }
+    }
+}
+
+const MTU3_MAC_BASE_IN_PAGE: usize = 0x1000;
+const MTU3_EP0_CSR: usize = MTU3_MAC_BASE_IN_PAGE + 0x0100;
+const MTU3_RXCOUNT0: usize = MTU3_MAC_BASE_IN_PAGE + 0x0108;
+const MTU3_FIFO0: usize = MTU3_MAC_BASE_IN_PAGE + 0x0300;
+const MTU3_DEVICE_CONF: usize = MTU3_MAC_BASE_IN_PAGE + 0x0800;
+
+const EP0_SENDSTALL: u32 = 1 << 25;
+const EP0_FIFOFULL: u32 = 1 << 23;
+const EP0_SENTSTALL: u32 = 1 << 22;
+const EP0_DPHTX: u32 = 1 << 20;
+const EP0_DATAEND: u32 = 1 << 19;
+const EP0_TXPKTRDY: u32 = 1 << 18;
+const EP0_SETUPPKTRDY: u32 = 1 << 17;
+const EP0_RXPKTRDY: u32 = 1 << 16;
+const EP0_CSR_KEEP_MASK: u32 = !(EP0_SENTSTALL | EP0_SETUPPKTRDY | EP0_RXPKTRDY);
+const DEVICE_ADDRESS_MASK: u32 = 0x7f << 24;
+const DEVICE_ADDRESS_SHIFT: u32 = 24;
+const EP0_RESPONSE_BYTES: usize = 88;
+const MTU3_SPEED_FULL: i32 = 1;
+const MTU3_SPEED_HIGH: i32 = 3;
+const MTU3_SPEED_SUPER: i32 = 4;
+
+const EP0_WAIT_NONE: u8 = 0;
+const EP0_WAIT_TX: u8 = 1;
+const EP0_WAIT_DATAEND: u8 = 2;
+
+pub const MTU3_EP0_WAITING: i32 = 0;
+pub const MTU3_EP0_PROGRESS: i32 = 1;
+pub const MTU3_EP0_COMPLETE: i32 = 2;
+pub const MTU3_EP0_STALLED: i32 = 3;
+
+/// Persistent software state for the one-at-a-time CDC-ECM control endpoint.
+/// Its C layout is declared in `include/cannong_usb.h`.
+#[repr(C)]
+pub struct Mtu3Ep0 {
+    config: usb::UsbConfig,
+    state: usb::UsbState,
+    reply: usb::Ep0Reply,
+    transfer: usb::Ep0Transfer,
+    response: [u8; EP0_RESPONSE_BYTES],
+    active: u8,
+    wait: u8,
+    no_data: u8,
+    reserved: u8,
+}
+
+const _: () = assert!(core::mem::size_of::<Mtu3Ep0>() == 144);
+const _: () = assert!(core::mem::align_of::<Mtu3Ep0>() == 2);
+
+impl Mtu3Ep0 {
+    fn new(config: usb::UsbConfig) -> Self {
+        Self {
+            config,
+            state: usb::UsbState::default(),
+            reply: usb::Ep0Reply::default(),
+            transfer: usb::Ep0Transfer::default(),
+            response: [0; EP0_RESPONSE_BYTES],
+            active: 0,
+            wait: EP0_WAIT_NONE,
+            no_data: 0,
+            reserved: 0,
+        }
+    }
+}
+
+/// Validate the CDC identity and initialize an EP0 context. This performs no
+/// MMIO. Returns 0 on success, -1 for an invalid identity/configuration, and
+/// -2 for null or misaligned pointers.
+///
+/// # Safety
+/// `context` must be writable and `config` readable; their ranges must not
+/// overlap.
+#[no_mangle]
+pub unsafe extern "C" fn cannong_mtu3_ep0_init(
+    context: *mut Mtu3Ep0,
+    config: *const usb::UsbConfig,
+) -> i32 {
+    if context.is_null()
+        || config.is_null()
+        || context.addr() & (core::mem::align_of::<Mtu3Ep0>() - 1) != 0
+        || config.addr() & (core::mem::align_of::<usb::UsbConfig>() - 1) != 0
+        || core::ptr::eq(context.cast::<u8>(), config.cast::<u8>())
+    {
+        return -2;
+    }
+    let config_value = unsafe { config.read() };
+    let mut descriptor = [0u8; EP0_RESPONSE_BYTES];
+    let valid = unsafe {
+        usb::cannong_usb_ecm_config_descriptor(
+            &config_value,
+            descriptor.as_mut_ptr(),
+            descriptor.len(),
+        )
+    };
+    if valid != EP0_RESPONSE_BYTES as i32 {
+        return -1;
+    }
+    unsafe { context.write(Mtu3Ep0::new(config_value)) };
+    0
+}
+
+unsafe fn ep0_read_fifo(base: *mut u8, output: *mut u8, length: usize) {
+    let fifo = unsafe { base.add(MTU3_FIFO0) };
+    let mut offset = 0;
+    while offset + 4 <= length {
+        let word = unsafe { fifo.cast::<u32>().read_volatile() }.to_le_bytes();
+        for (index, byte) in word.into_iter().enumerate() {
+            unsafe { output.add(offset + index).write(byte) };
+        }
+        offset += 4;
+    }
+    if offset < length {
+        let word = unsafe { fifo.cast::<u32>().read_volatile() }.to_le_bytes();
+        for (index, byte) in word.into_iter().take(length - offset).enumerate() {
+            unsafe { output.add(offset + index).write(byte) };
+        }
+    }
+}
+
+unsafe fn ep0_write_fifo(base: *mut u8, input: *const u8, length: usize) {
+    let fifo = unsafe { base.add(MTU3_FIFO0) };
+    let mut offset = 0;
+    while offset + 4 <= length {
+        let bytes = unsafe {
+            [
+                input.add(offset).read(),
+                input.add(offset + 1).read(),
+                input.add(offset + 2).read(),
+                input.add(offset + 3).read(),
+            ]
+        };
+        unsafe { fifo.cast::<u32>().write_volatile(u32::from_le_bytes(bytes)) };
+        offset += 4;
+    }
+    if offset + 2 <= length {
+        let bytes = unsafe { [input.add(offset).read(), input.add(offset + 1).read()] };
+        unsafe { fifo.cast::<u16>().write_volatile(u16::from_le_bytes(bytes)) };
+        offset += 2;
+    }
+    if offset < length {
+        unsafe { fifo.write_volatile(input.add(offset).read()) };
+    }
+}
+
+unsafe fn mtu3_read32(base: *mut u8, offset: usize) -> u32 {
+    let value = unsafe { base.add(offset).cast::<u32>().read_volatile() };
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        core::arch::asm!("dmb oshld", options(nostack, preserves_flags));
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    core::sync::atomic::compiler_fence(Ordering::SeqCst);
+    value
+}
+
+unsafe fn mtu3_write32(base: *mut u8, offset: usize, value: u32) {
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        core::arch::asm!("dmb oshst", options(nostack, preserves_flags));
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    core::sync::atomic::compiler_fence(Ordering::SeqCst);
+    unsafe { base.add(offset).cast::<u32>().write_volatile(value) };
+}
+
+unsafe fn ep0_stall(context: &mut Mtu3Ep0, base: *mut u8, csr: u32, ack_setup: bool) -> i32 {
+    let mut value = (csr & EP0_CSR_KEEP_MASK) | EP0_SENDSTALL;
+    if ack_setup {
+        value |= EP0_SETUPPKTRDY;
+    }
+    unsafe { mtu3_write32(base, MTU3_EP0_CSR, value) };
+    context.active = 0;
+    context.wait = EP0_WAIT_NONE;
+    context.no_data = 0;
+    MTU3_EP0_STALLED
+}
+
+/// Service at most one EP0 event or packet transition using the inherited
+/// MTU3 device state. No clocks, PHY, role, reset, endpoint, or interrupt
+/// configuration is changed. Call again when the result is `WAITING` or
+/// `PROGRESS`.
+///
+/// `mode` and `owned` must both be exactly 1, matching the native boot gates.
+/// The three pages must be uncached mappings at physical `0x10000000`,
+/// `0x1000c000`, and `0x11200000`, respectively. The function rechecks the
+/// USB/XHCI, DMA, PLL, IPPC, USB2-port, and VBUS read-only gates before touching
+/// EP0. Exclusive MTU3 ownership and stable clocks/PHY must still hold.
+///
+/// Returns an `MTU3_EP0_*` result, -3/-4/-7/-8/-9/-10 for a failed read-only
+/// controller gate, -11 when either caller gate is absent, -12 for invalid
+/// mappings/pointers, -13 for invalid controller context, -14 if the pure USB
+/// request/transfer logic rejects its state, or -15 for unsupported/mismatched
+/// link speed.
+///
+/// # Safety
+/// All mappings must remain valid and exclusively owned for the duration of
+/// this call. Their physical bases and 16 KiB lengths must match the declared
+/// contract. `context` must have been initialized with
+/// `cannong_mtu3_ep0_init` and must not be accessed concurrently.
+#[no_mangle]
+pub unsafe extern "C" fn cannong_mtu3_ep0_service(
+    context: *mut Mtu3Ep0,
+    mode: u32,
+    owned: u32,
+    infra_page: *mut u8,
+    pll_page: *mut u8,
+    usb_page: *mut u8,
+) -> i32 {
+    if mode != 1 || owned != 1 {
+        return -11;
+    }
+    if context.is_null()
+        || infra_page.is_null()
+        || pll_page.is_null()
+        || usb_page.is_null()
+        || context.addr() & (core::mem::align_of::<Mtu3Ep0>() - 1) != 0
+        || infra_page.addr() & (PAGE - 1) != 0
+        || pll_page.addr() & (PAGE - 1) != 0
+        || usb_page.addr() & (PAGE - 1) != 0
+        || infra_page == pll_page
+        || infra_page == usb_page
+        || pll_page == usb_page
+    {
+        return -12;
+    }
+
+    let infra = Mapping {
+        page: infra_page,
+        physical: INFRA_PAGE,
+        length: PAGE,
+    };
+    let pll = Mapping {
+        page: pll_page,
+        physical: PLL_PAGE,
+        length: PAGE,
+    };
+    let usb_mapping = Mapping {
+        page: usb_page,
+        physical: USB_PA,
+        length: PAGE,
+    };
+    if !infra.matches(INFRA_PAGE) || !pll.matches(PLL_PAGE) || !usb_mapping.matches(USB_PA) {
+        return -12;
+    }
+    let mut snapshot = Mtu3Snapshot::default();
+    let link_status =
+        unsafe { check_clocked(infra.page, pll.page, usb_mapping.page, &mut snapshot) };
+    LAST.store(link_status, Ordering::Relaxed);
+    if link_status < 0 {
+        return link_status;
+    }
+
+    let context = unsafe { &mut *context };
+    if context.reserved != 0
+        || context.active > 1
+        || context.wait > EP0_WAIT_DATAEND
+        || context.no_data > 1
+    {
+        return -13;
+    }
+    match (link_status, context.config.speed) {
+        (0, _) => return MTU3_EP0_WAITING,
+        (MTU3_SPEED_FULL, 0) | (MTU3_SPEED_HIGH, 1) => {}
+        (MTU3_SPEED_SUPER, _) => return -15,
+        _ => return -15,
+    }
+
+    let mut csr = unsafe { mtu3_read32(usb_page, MTU3_EP0_CSR) };
+    if csr & EP0_SENTSTALL != 0 {
+        let value = (csr & EP0_CSR_KEEP_MASK & !EP0_SENDSTALL) | EP0_SENTSTALL;
+        unsafe { mtu3_write32(usb_page, MTU3_EP0_CSR, value) };
+        return MTU3_EP0_PROGRESS;
+    }
+
+    if csr & EP0_SETUPPKTRDY != 0 {
+        context.active = 0;
+        context.wait = EP0_WAIT_NONE;
+        context.no_data = 0;
+        let count = unsafe { mtu3_read32(usb_page, MTU3_RXCOUNT0) };
+        if count != 8 {
+            return unsafe { ep0_stall(context, usb_page, csr, true) };
+        }
+        let mut bytes = [0u8; 8];
+        unsafe { ep0_read_fifo(usb_page, bytes.as_mut_ptr(), bytes.len()) };
+        let setup = usb::SetupPacket {
+            request_type: bytes[0],
+            request: bytes[1],
+            value: u16::from_le_bytes([bytes[2], bytes[3]]),
+            index: u16::from_le_bytes([bytes[4], bytes[5]]),
+            length: u16::from_le_bytes([bytes[6], bytes[7]]),
+        };
+        let rc = unsafe {
+            usb::cannong_usb_ep0_handle(
+                &context.config,
+                &context.state,
+                &setup,
+                context.response.as_mut_ptr(),
+                context.response.len(),
+                &mut context.reply,
+            )
+        };
+        if rc != 0 {
+            return unsafe { ep0_stall(context, usb_page, csr, setup.length == 0) };
+        }
+        context.no_data = (setup.length == 0) as u8;
+        let rc = unsafe {
+            usb::cannong_usb_ep0_transfer_begin(&mut context.transfer, setup.length, &context.reply)
+        };
+        if rc != 0 {
+            return unsafe { ep0_stall(context, usb_page, csr, setup.length == 0) };
+        }
+        context.active = 1;
+
+        if context.reply.kind == 1 {
+            let value = (csr & EP0_CSR_KEEP_MASK) | EP0_SETUPPKTRDY | EP0_DPHTX;
+            unsafe { mtu3_write32(usb_page, MTU3_EP0_CSR, value) };
+            return MTU3_EP0_PROGRESS;
+        }
+    } else if context.active == 0 {
+        return MTU3_EP0_WAITING;
+    }
+
+    if context.wait == EP0_WAIT_TX {
+        if csr & (EP0_TXPKTRDY | EP0_FIFOFULL) != 0 {
+            return MTU3_EP0_WAITING;
+        }
+        if unsafe { usb::cannong_usb_ep0_tx_complete(&mut context.transfer) } != 0 {
+            return -14;
+        }
+        context.wait = EP0_WAIT_NONE;
+    } else if context.wait == EP0_WAIT_DATAEND {
+        if csr & EP0_DATAEND != 0 {
+            return MTU3_EP0_WAITING;
+        }
+        if unsafe { usb::cannong_usb_ep0_dataend_complete(&mut context.transfer) } != 0 {
+            return -14;
+        }
+        context.wait = EP0_WAIT_NONE;
+    }
+
+    // EP0 should have released the prior FIFO packet before its completion
+    // transition. Check this before advancing the transfer state so a busy
+    // FIFO never leaves an unserviceable in-flight packet in the sequencer.
+    if context.reply.kind == 1 && csr & EP0_FIFOFULL != 0 {
+        return MTU3_EP0_WAITING;
+    }
+
+    let mut step = usb::Ep0PioStep::default();
+    if unsafe { usb::cannong_usb_ep0_next(&mut context.transfer, &mut step) } != 0 {
+        return -14;
+    }
+    match step.kind {
+        1 => {
+            let start = step.offset as usize;
+            let length = step.length as usize;
+            let Some(end) = start.checked_add(length) else {
+                return -14;
+            };
+            if length > 64 || end > context.reply.length as usize || end > context.response.len() {
+                return -14;
+            }
+            csr = unsafe { mtu3_read32(usb_page, MTU3_EP0_CSR) };
+            if csr & EP0_SETUPPKTRDY != 0 {
+                return MTU3_EP0_PROGRESS;
+            }
+            if length != 0 {
+                unsafe { ep0_write_fifo(usb_page, context.response.as_ptr().add(start), length) };
+            }
+            csr = unsafe { mtu3_read32(usb_page, MTU3_EP0_CSR) };
+            if csr & EP0_SETUPPKTRDY != 0 {
+                return MTU3_EP0_PROGRESS;
+            }
+            let value = (csr & EP0_CSR_KEEP_MASK) | EP0_TXPKTRDY;
+            unsafe { mtu3_write32(usb_page, MTU3_EP0_CSR, value) };
+            context.wait = EP0_WAIT_TX;
+            MTU3_EP0_PROGRESS
+        }
+        2 => {
+            csr = unsafe { mtu3_read32(usb_page, MTU3_EP0_CSR) };
+            if csr & EP0_SETUPPKTRDY != 0 {
+                return MTU3_EP0_PROGRESS;
+            }
+            let mut value = (csr & EP0_CSR_KEEP_MASK) | EP0_DATAEND;
+            if context.no_data != 0 {
+                value |= EP0_SETUPPKTRDY;
+            }
+            unsafe { mtu3_write32(usb_page, MTU3_EP0_CSR, value) };
+            context.wait = EP0_WAIT_DATAEND;
+            MTU3_EP0_PROGRESS
+        }
+        3 => -14,
+        4 => {
+            if unsafe { usb::cannong_usb_ep0_commit(&mut context.state, &context.reply) } != 0 {
+                return -14;
+            }
+            if context.reply.action == 1 {
+                let address = context.reply.value as u32;
+                let device_conf = unsafe { mtu3_read32(usb_page, MTU3_DEVICE_CONF) };
+                let value = (device_conf & !DEVICE_ADDRESS_MASK)
+                    | ((address & 0x7f) << DEVICE_ADDRESS_SHIFT);
+                unsafe { mtu3_write32(usb_page, MTU3_DEVICE_CONF, value) };
+            }
+            context.active = 0;
+            context.wait = EP0_WAIT_NONE;
+            context.no_data = 0;
+            MTU3_EP0_COMPLETE
+        }
+        _ => -14,
     }
 }
 

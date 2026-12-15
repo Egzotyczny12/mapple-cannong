@@ -1,9 +1,9 @@
 # Cannong USB debug transport
 
 Status: read-only survey, a gated static DMA arena check, unconnected QMU
-helpers, and a hardware-free CDC-ECM descriptor/EP0 layer. The kernel has a
-gated, read-only MTU3 status probe; it does not start the controller, enumerate
-over USB, or send packets. Keep `mp_usblink=0` and do not grant the loader
+helpers, CDC-ECM request logic, and a gated polled EP0 PIO adapter. The kernel
+has a gated, read-only MTU3 status probe, and no startup path calls the new
+EP0 service yet. Keep `mp_usblink=0` and do not grant the loader
 `/chosen/cannong-usb-powered-owned` until peripheral ownership and the power,
 clock, PHY, and DMA contracts are established independently.
 
@@ -12,7 +12,7 @@ clock, PHY, and DMA contracts are established independently.
 Cannong's device tree binds USB to MediaTek MTU3 (`mtu3_phone`): MAC at
 `0x11201000`, IPPC at `0x11203e00`, on the shared `0x11200000` USB/xHCI page.
 The host-tested probe in `src/mtu3.rs` checks power/clock status before its
-single read-only speed sample. It has no endpoint or packet path.
+single read-only speed sample. That probe has no endpoint or packet path.
 
 ## Read-only recovery observation (2026-12-14)
 
@@ -204,11 +204,51 @@ The source is pinned to Linux commit
 [`6192310`](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/usb/mtu3/mtu3_gadget_ep0.c)
 and remains a GPL-2.0 hardware reference; its implementation was not copied.
 
-This remains protocol formatting and packet sequencing only. There is no EP0
-PIO execution, endpoint programming, QMU ring, interrupt or polling path, reset
-handling, controller ownership, or USB host interoperability evidence. The
-88-byte configuration, request decoder and packet sequencer have only been
-cross-compiled into the kernel object; no hardware transfer has been run.
+The 88-byte configuration, request decoder, packet sequencer, and polled EP0
+PIO adapter compile into the ARM64 kernel object without Rust runtime imports.
+The adapter has not been run with real MTU3 registers or used for a hardware
+transfer.
+
+## Polled MTU3 EP0 PIO adapter
+
+`cannong_mtu3_ep0_init` validates a caller-supplied USB identity and prepares a
+persistent context without MMIO. `cannong_mtu3_ep0_service` performs a bounded
+setup, packet, or completion transition per call and never spins while waiting
+for hardware. The caller must pass the native mode and ownership gates, supply
+uncached 16 KiB mappings for `0x10000000`, `0x1000c000`, and `0x11200000`, and
+poll while exclusive ownership remains stable. Each call rechecks the USB,
+DMA, PLL, IPPC, port, and VBUS read-only gates before accessing EP0. No code
+currently produces the ownership property or calls this service in a running
+kernel. The context's USB 2.0 speed must match the controller's negotiated
+speed (MTU3 raw speed 1 for full-speed, 3 for high-speed); unknown speed waits,
+and SuperSpeed is rejected because this descriptor/EP0 path does not support
+it.
+
+The adapter reads exactly eight setup bytes from EP0 FIFO0, decodes the three
+little-endian setup words, invokes the existing CDC request decoder, and
+applies MTU3's setup acknowledgement and direction bits. It transfers IN data
+through FIFO0 using 32-bit words with 16-bit and 8-bit tails, matching the
+access widths in the Linux reference. It preserves EP0's write-one-to-clear
+status bits when writing the CSR, polls TXPKTRDY/FIFOFULL between packets, and
+waits for DATAEND to clear before applying deferred state. SET_ADDRESS updates
+U3D_DEVICE_CONF only after that status handshake. Unsupported requests follow
+the reference stall path. OUT data requests and malformed setup packets are
+stalled; the CDC requests currently implemented need no OUT data stage.
+
+The implementation is in `src/mtu3.rs`, with the persistent context and
+function prototypes in `include/cannong_usb.h`. Register offsets and field
+definitions follow the pinned [MT6853 MTU3 header](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/usb/mtu3/mtu3_hw_regs.h#L40-L57)
+and [EP0 CSR bits](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/usb/mtu3/mtu3_hw_regs.h#L121-L132). FIFO widths follow [Linux's EP0 FIFO helpers](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/usb/mtu3/mtu3_gadget_ep0.c#L86-L124); setup, packet, and status behavior follows [its EP0 state machine](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/usb/mtu3/mtu3_gadget_ep0.c#L520-L760). Address bits are at device configuration register offset `0x800`, bits 30:24 ([reference definition and update](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/usb/mtu3/mtu3_hw_regs.h#L238-L252)). The Linux sources are GPL-2.0 references; no code was copied.
+
+Speed negotiation uses raw MTU3 codes 1=full-speed and 3=high-speed; code 4
+is SuperSpeed ([speed enum](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/usb/mtu3/mtu3.h#L143-L145),
+[device speed handling](https://github.com/xiaomi-mt6853-devs/android_kernel_xiaomi_cannon/blob/61923102fe542f96a4a993b78760c975c0b7508f/drivers/usb/mtu3/mtu3_core.c#L598-L622)).
+
+The adapter has been cross-compiled but not called with real MTU3 registers.
+It does not initialize MTU3, enable clocks or
+PHY, pull up the USB line, configure bulk or interrupt endpoints, or transmit
+the CDC-ECM data interface. It therefore is not yet a usable log transport
+and must not be enabled without a real exclusive handoff.
 
 ## Reusable debug protocol
 
@@ -254,10 +294,9 @@ References:
    buffer alignment, cache coherency/maintenance, and whether the active IOMMU
    translates MTU3 accesses. Allocate and verify descriptor memory before
    starting QMU.
-3. Connect the descriptor and deferred-action layer to an EP0 PIO state
-   machine, then implement the USB 2.0 CDC-ECM bulk/interrupt endpoints through
-   QMU. Keep SuperSpeed disabled until its PHY and link behavior are separately
-   understood.
+3. Configure the CDC-ECM bulk and interrupt endpoints through QMU, connect
+   the EP0 service to a bounded XNU polling loop, and keep SuperSpeed disabled
+   until its PHY and link behavior are separately understood.
 4. Add Ethernet framing and the established host IP/UDP protocol. Capture
    early-console output on UDP 5140 and keep the UDP 5141 control server
    bounded and optional.
@@ -265,5 +304,6 @@ References:
    can USB be treated as a first-boot diagnostic channel; preserve the volatile
    XNU stage trace as a separate fallback.
 
-No step above has been validated on the phone. There is no MTU3 gadget,
-panic-safe transport, USB packet capture, or successful XNU boot yet.
+The EP0 adapter is unvalidated on the phone. There is no configured MTU3
+gadget from XNU, panic-safe transport, USB packet capture, or successful XNU
+boot yet.

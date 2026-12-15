@@ -29,6 +29,13 @@ enum cannong_usb_ep0_step_kind {
 	CANNONG_USB_STEP_COMPLETE = 4,
 };
 
+enum cannong_mtu3_ep0_result {
+	CANNONG_MTU3_EP0_WAITING = 0,
+	CANNONG_MTU3_EP0_PROGRESS = 1,
+	CANNONG_MTU3_EP0_COMPLETE = 2,
+	CANNONG_MTU3_EP0_STALLED = 3,
+};
+
 /* Layouts match the repr(C) types in src/usb.rs. */
 struct cannong_usb_config {
 	uint16_t vendor_id;
@@ -89,6 +96,31 @@ struct cannong_usb_ep0_step {
 	struct cannong_usb_ep0_reply reply;
 };
 
+/* Persistent controller state for native, polled MTU3 EP0 service. */
+struct cannong_mtu3_ep0 {
+	struct cannong_usb_config config;
+	struct cannong_usb_state state;
+	struct cannong_usb_ep0_reply reply;
+	struct cannong_usb_ep0_transfer transfer;
+	uint8_t response[88];
+	uint8_t active;
+	uint8_t wait;
+	uint8_t no_data;
+	uint8_t reserved;
+};
+
+#if defined(__cplusplus)
+static_assert(sizeof(struct cannong_mtu3_ep0) == 144,
+	      "cannong_mtu3_ep0 Rust ABI size mismatch");
+static_assert(alignof(struct cannong_mtu3_ep0) == 2,
+	      "cannong_mtu3_ep0 Rust ABI alignment mismatch");
+#else
+_Static_assert(sizeof(struct cannong_mtu3_ep0) == 144,
+	       "cannong_mtu3_ep0 Rust ABI size mismatch");
+_Static_assert(_Alignof(struct cannong_mtu3_ep0) == 2,
+	       "cannong_mtu3_ep0 Rust ABI alignment mismatch");
+#endif
+
 int32_t cannong_usb_device_descriptor(const struct cannong_usb_config *config,
 				      uint8_t *output, size_t capacity);
 int32_t cannong_usb_ecm_config_descriptor(const struct cannong_usb_config *config,
@@ -112,5 +144,18 @@ int32_t cannong_usb_ep0_next(struct cannong_usb_ep0_transfer *transfer,
 			     struct cannong_usb_ep0_step *step);
 int32_t cannong_usb_ep0_tx_complete(struct cannong_usb_ep0_transfer *transfer);
 int32_t cannong_usb_ep0_dataend_complete(struct cannong_usb_ep0_transfer *transfer);
+
+/* No MMIO. Context storage follows struct cannong_mtu3_ep0 above. */
+int32_t cannong_mtu3_ep0_init(struct cannong_mtu3_ep0 *context,
+			      const struct cannong_usb_config *config);
+/* One bounded transition per call. Requires mode=owned=1 and uncached,
+ * exclusively owned 16 KiB mappings for physical 0x10000000, 0x1000c000,
+ * and 0x11200000. The implementation rechecks controller power/clock/VBUS
+ * and waits for the configured USB 2.0 link speed. */
+int32_t cannong_mtu3_ep0_service(struct cannong_mtu3_ep0 *context,
+				 uint32_t mode, uint32_t owned,
+				 volatile uint8_t *infra_page,
+				 volatile uint8_t *pll_page,
+				 volatile uint8_t *usb_page);
 
 #endif
